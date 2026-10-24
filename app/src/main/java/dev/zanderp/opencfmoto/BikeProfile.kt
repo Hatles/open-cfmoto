@@ -1,6 +1,7 @@
 package dev.zanderp.opencfmoto
 
 import android.os.Build
+import dev.zanderp.opencfmoto.protocol.DashProtocolFamily
 import org.json.JSONObject
 import java.io.OutputStream
 
@@ -129,6 +130,12 @@ interface BikeProfile {
      * [ScreenMargins]. 800NK Advanced blanks the MotoPlay pull-down with a top inset.
      */
     val defaultMargins: IntArray get() = intArrayOf(0, 0, 0, 0)
+
+    /** Protocol family used by this dashboard (OCP). */
+    val protocolFamily: DashProtocolFamily get() = DashProtocolFamily.CARBIT
+
+    /** Whether this dash belongs to the Kove / ThinkerRide ecosystem. */
+    val isKove: Boolean get() = protocolFamily == DashProtocolFamily.KOVE
 }
 
 /** Registry + selection. Never returns null — falls back to the legacy (BIKE A) profile. */
@@ -144,6 +151,9 @@ object BikeProfiles {
     // connect/drop flap. A genuine portrait unit (1000 MT-X) still wins outright because it scores far
     // higher (CFDL26 version_name + its package), so order only decides ties.
     private val all: List<BikeProfile> = listOf(
+        Kove800XProfile,
+        Kove450RallyProfile,
+        KoveGeneralProfile,
         Nk800Profile,
         Cfdl26NkTouchProfile,
         MoriniMlSoftApProfile,
@@ -187,6 +197,21 @@ object BikeProfiles {
 
     private fun selectByQrGuess(qr: QrData?): BikeProfile {
         if (qr == null) return legacy
+        // Kove / ThinkerRide SoftAP family (CQKY_*, KOVE_*, THINKER_*)
+        if (qr.ssid.startsWith("CQKY_", ignoreCase = true) ||
+            qr.ssid.startsWith("KOVE_", ignoreCase = true) ||
+            qr.ssid.startsWith("THINKER", ignoreCase = true) ||
+            qr.modelId?.startsWith("KOVE", ignoreCase = true) == true ||
+            qr.modelId?.startsWith("CQKY", ignoreCase = true) == true
+        ) {
+            return if (qr.ssid.contains("450", ignoreCase = true) || qr.ssid.contains("Rally", ignoreCase = true)) {
+                Kove450RallyProfile
+            } else if (qr.ssid.contains("800", ignoreCase = true)) {
+                Kove800XProfile
+            } else {
+                KoveGeneralProfile
+            }
+        }
         // Morini SoftAP / Alltrhike family — SSID MLN_* / ML*_ before generic modelId ties.
         if (qr.ssid.startsWith("MLN_", ignoreCase = true) ||
             qr.ssid.startsWith("ML", ignoreCase = true) && qr.modelId in setOf("21333", "00297")
@@ -809,4 +834,91 @@ object Cfdl26LandscapeProfile : BikeProfile {
     ): Boolean {
         return Cfdl26PortraitProfile.handleUnknownControl(tag, frame, out, log)
     }
+}
+
+object Kove800XProfile : BikeProfile {
+    override val name = "Kove 800X (ThinkerRide)"
+    override val protocolFamily = DashProtocolFamily.KOVE
+    override val requiresSockServerAuth = false
+    override val supportsScreenTouch = false
+    override val advertisedSupportFunction = 128
+    override val panelSize = 600 to 1024
+    override val aaVideo = AaVideoSpec(AaResolution.PORTRAIT_720x1280, dpi = 240)
+    override val forceBaseline: Boolean get() = true
+    override val videoBitrate: Int get() = 3_000_000
+    override val videoFrameRate: Int get() = 30
+    override val videoIFrameIntervalSec: Int get() = 1
+
+    override fun matchesModelId(modelId: String): Boolean =
+        modelId.trim().contains("800X", ignoreCase = true) || modelId.trim() == "KOVE_800X"
+
+    override fun score(info: JSONObject): Int {
+        val name = info.optString("HUName")
+        val pkg = info.optString("package_name")
+        if (name.contains("800X", ignoreCase = true) || pkg.contains("thinker", ignoreCase = true)) return 15
+        return 0
+    }
+
+    override fun buildClientInfoReply(info: JSONObject, huid: String?, phoneUuid: String): JSONObject =
+        basePhoneClientInfo(huid, phoneUuid, advertisedSupportFunction)
+
+    override fun handleUnknownControl(tag: String, frame: PxcFrame, out: OutputStream, log: (String) -> Unit): Boolean = false
+}
+
+object Kove450RallyProfile : BikeProfile {
+    override val name = "Kove 450 (ThinkerRide)"
+    override val protocolFamily = DashProtocolFamily.KOVE
+    override val requiresSockServerAuth = false
+    override val supportsScreenTouch = false
+    override val advertisedSupportFunction = 128
+    override val panelSize = 1024 to 600
+    override val aaVideo = AaVideoSpec(AaResolution.LANDSCAPE_1280x720, dpi = 160)
+    override val forceBaseline: Boolean get() = true
+    override val videoBitrate: Int get() = 2_500_000
+    override val videoFrameRate: Int get() = 30
+    override val videoIFrameIntervalSec: Int get() = 1
+
+    override fun matchesModelId(modelId: String): Boolean =
+        modelId.trim().contains("450", ignoreCase = true) || modelId.trim() == "KOVE_450"
+
+    override fun score(info: JSONObject): Int {
+        val name = info.optString("HUName")
+        val pkg = info.optString("package_name")
+        if (name.contains("450", ignoreCase = true) || name.contains("Rally", ignoreCase = true)) return 15
+        return 0
+    }
+
+    override fun buildClientInfoReply(info: JSONObject, huid: String?, phoneUuid: String): JSONObject =
+        basePhoneClientInfo(huid, phoneUuid, advertisedSupportFunction)
+
+    override fun handleUnknownControl(tag: String, frame: PxcFrame, out: OutputStream, log: (String) -> Unit): Boolean = false
+}
+
+object KoveGeneralProfile : BikeProfile {
+    override val name = "Kove / ThinkerRide Auto"
+    override val protocolFamily = DashProtocolFamily.KOVE
+    override val requiresSockServerAuth = false
+    override val supportsScreenTouch = false
+    override val advertisedSupportFunction = 128
+    override val panelSize = 600 to 1024
+    override val aaVideo = AaVideoSpec(AaResolution.PORTRAIT_720x1280, dpi = 240)
+    override val forceBaseline: Boolean get() = true
+    override val videoBitrate: Int get() = 2_500_000
+    override val videoFrameRate: Int get() = 30
+    override val videoIFrameIntervalSec: Int get() = 1
+
+    override fun matchesModelId(modelId: String): Boolean =
+        modelId.trim().startsWith("KOVE", ignoreCase = true) || modelId.trim().startsWith("CQKY", ignoreCase = true)
+
+    override fun score(info: JSONObject): Int {
+        val name = info.optString("HUName")
+        val pkg = info.optString("package_name")
+        if (name.contains("KOVE", ignoreCase = true) || pkg.contains("thinker", ignoreCase = true) || info.optString("HUID").startsWith("CQKY", ignoreCase = true)) return 10
+        return 0
+    }
+
+    override fun buildClientInfoReply(info: JSONObject, huid: String?, phoneUuid: String): JSONObject =
+        basePhoneClientInfo(huid, phoneUuid, advertisedSupportFunction)
+
+    override fun handleUnknownControl(tag: String, frame: PxcFrame, out: OutputStream, log: (String) -> Unit): Boolean = false
 }

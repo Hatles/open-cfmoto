@@ -92,6 +92,7 @@ class QrDataTest {
         assertTrue(qr.supportsAp)
         assertFalse(qr.supportsP2p)
         assertEquals("CQKY_5e1c6cb10", qr.name)
+        assertEquals("KOVE_AUTO", qr.modelId)
     }
 
     @Test

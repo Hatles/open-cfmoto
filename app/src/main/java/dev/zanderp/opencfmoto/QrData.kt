@@ -217,7 +217,9 @@ data class QrData(
                 mac = null,
                 name = s,
                 action = 1, // SoftAP
-                modelId = null,
+                modelId = if (s.contains("450", ignoreCase = true) || s.contains("Rally", ignoreCase = true)) "KOVE_450"
+                    else if (s.contains("800", ignoreCase = true)) "KOVE_800X"
+                    else "KOVE_AUTO",
                 sn = null,
                 channel = null,
             )

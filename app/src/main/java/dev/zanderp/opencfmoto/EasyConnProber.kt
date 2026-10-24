@@ -20,6 +20,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import dev.zanderp.opencfmoto.protocol.DashProtocolEngine
+import dev.zanderp.opencfmoto.protocol.DashProtocolProvider
+import dev.zanderp.opencfmoto.protocol.DashProtocolRegistry
+import dev.zanderp.opencfmoto.video.VideoStreamRelay
 
 /**
  * EasyConn / Carbit PXC client for CFMoto MotoPlay.
@@ -91,6 +95,9 @@ class EasyConnProber(
     @Volatile private var lastFrameAt = 0L
     /** SoftAP Yunmo path (MOTOMORINI / X-Cape 1200) when EasyConn never answers. */
     private var yunmo: YunmoLink? = null
+    /** Pluggable protocol engine (Kove / ThinkerRide, etc.) resolved via [DashProtocolRegistry]. */
+    private var customEngine: DashProtocolEngine? = null
+    private var customRelay: VideoStreamRelay? = null
 
     /** Live dash contacts: id → (x, y, lastSeenMs). Stale entries are evicted when UP is lost. */
     private val pointers = LinkedHashMap<Int, Triple<Int, Int, Long>>()
@@ -236,6 +243,8 @@ class EasyConnProber(
         if (ownsVideo) {
             try { video?.stop(abandonNavigation = false) } catch (_: Exception) {}
         }
+        try { customRelay?.stop() } catch (_: Exception) {}
+        customRelay = null
         video = null
         ownsVideo = false
         lastFrameAt = System.currentTimeMillis()
@@ -281,6 +290,13 @@ class EasyConnProber(
         }
         val live = video!!
         ownsVideo = true
+        val engine = customEngine
+        if (engine != null && engine.isRunning && engine.requiresPushVideoRelay) {
+            customRelay?.stop()
+            val relay = VideoStreamRelay(live, engine, log)
+            relay.start()
+            customRelay = relay
+        }
         // Watchdog grace + keyframe for the bike's next pull.
         lastFrameAt = System.currentTimeMillis()
         framesSent = 0
@@ -298,6 +314,10 @@ class EasyConnProber(
         probed = false
         everConnected = false
         reprobing = false
+        try { customRelay?.stop() } catch (_: Exception) {}
+        customRelay = null
+        try { customEngine?.stop() } catch (_: Exception) {}
+        customEngine = null
         try { yunmo?.stop() } catch (_: Exception) {}
         yunmo = null
         // Only stop the pipeline if we created it; the shared Android Auto pipeline is owned
@@ -327,14 +347,20 @@ class EasyConnProber(
     /** True while the prober is live (started, not stopped). */
     val isRunning: Boolean get() = running
 
+    val streamWidth: Int get() = negW
+    val streamHeight: Int get() = negH
+    val totalFramesSent: Int get() = framesSent + (yunmo?.framesSent ?: 0) + (customEngine?.framesSent ?: 0)
+    val lastFrameTimestamp: Long get() = maxOf(lastFrameAt, maxOf(yunmo?.lastFrameAt ?: 0L, customEngine?.lastFrameAt ?: 0L))
+
     /** True once at least one frame has been delivered to the dash this session. */
     val isStreaming: Boolean
-        get() = running && (framesSent > 0 || (yunmo?.framesSent ?: 0) > 0)
+        get() = running && (framesSent > 0 || (yunmo?.framesSent ?: 0) > 0 || (customEngine?.framesSent ?: 0) > 0)
 
     /** Milliseconds since the last frame was sent to the dash (Long.MAX_VALUE if none yet). */
     fun msSinceLastFrame(): Long {
         val yAt = yunmo?.lastFrameAt ?: 0L
-        val at = maxOf(lastFrameAt, yAt)
+        val cAt = customEngine?.lastFrameAt ?: 0L
+        val at = maxOf(lastFrameAt, maxOf(yAt, cAt))
         return if (at == 0L) Long.MAX_VALUE else System.currentTimeMillis() - at
     }
 
@@ -346,18 +372,28 @@ class EasyConnProber(
     fun forceReconnect() {
         val n = activeClients.size
         val hadYunmo = yunmo != null
+        val hadCustom = customEngine != null
+        val customName = customEngine?.engineName ?: "Custom"
         log(
             "[watchdog] forcing reconnect — dropping $n live socket(s)" +
-                if (hadYunmo) " + Yunmo" else "",
+                (if (hadYunmo) " + Yunmo" else "") +
+                (if (hadCustom) " + $customName" else ""),
         )
         synchronized(activeClients) {
             for (s in activeClients.toList()) try { s.close() } catch (_: Exception) {}
         }
-        // Yunmo SoftAP has no reverse-TCP clients in [activeClients]. Closing EasyConn
-        // sockets alone left X-Cape 1200 half-dead (kosalos: "dropping 0", yunmoFrames stuck).
+        // Yunmo / Custom SoftAP engines have no reverse-TCP clients in [activeClients].
         if (hadYunmo) {
             try { yunmo?.stop() } catch (_: Exception) {}
             yunmo = null
+            probed = false
+            if (n == 0 && !hadCustom) onAllConnectionsClosed()
+        }
+        if (hadCustom) {
+            try { customRelay?.stop() } catch (_: Exception) {}
+            customRelay = null
+            try { customEngine?.stop() } catch (_: Exception) {}
+            customEngine = null
             probed = false
             if (n == 0) onAllConnectionsClosed()
         }
@@ -380,6 +416,13 @@ class EasyConnProber(
      */
     private fun discoverAndProbe(bikeIp: Inet4Address, myIp: Inet4Address, network: Network?) {
         BikeWifi.rebindProcessToBike(context)
+
+        // Fast path for profiles with a dedicated registered DashProtocolProvider (OCP)
+        val dedicatedProvider = DashProtocolRegistry.findProviderFor(BikeProfileHolder.active)
+        if (dedicatedProvider != null) {
+            log("[PROTOCOL] Active profile uses ${dedicatedProvider.family} — starting protocol engine directly")
+            if (tryProtocolProvider(dedicatedProvider, bikeIp, myIp, network)) return
+        }
 
         val nsd = EasyConnDiscovery.discoverNsd(context, log)
         if (!running) return
@@ -417,7 +460,12 @@ class EasyConnProber(
             // X-Cape 1200 / MOTOMORINI SoftAP speaks Yunmo on :8200, not EasyConn :10930.
             if (tryYunmoFallback(bikeIp, network)) return
 
-            // Kove / Thinkerride SoftAP: neither EasyConn nor Yunmo — log open ports for RE.
+            // Pluggable fallback protocol engines (e.g. Kove / ThinkerRide SoftAP)
+            for (provider in DashProtocolRegistry.fallbackProviders()) {
+                if (tryProtocolProvider(provider, bikeIp, myIp, network)) return
+            }
+
+            // Fallback port scan for diagnostics
             if (running) {
                 EasyConnDiscovery.scanThinkerridePorts(
                     bikeIp, network, myIp, ::openOnBikeNetwork, log,
@@ -435,9 +483,8 @@ class EasyConnProber(
             } else {
                 log(
                     "!! SoftAP is up but EasyConn never answered (NSD empty, :$BIKE_PROBE_PORT " +
-                        "refused, nearby ports quiet) and Yunmo :${YunmoFrame.DEFAULT_PORT} also failed. " +
-                        "Keep Nav QR open on the dash. If this is Kove/Thinkerride, check " +
-                        "[DISC] thinkerride-scan in Share Logs.",
+                        "refused, nearby ports quiet), Yunmo :${YunmoFrame.DEFAULT_PORT} failed, " +
+                        "and Kove protocol engine failed. Keep Nav QR open on the dash.",
                 )
                 ConnectionState.set(
                     Phase.ERROR,
@@ -445,6 +492,88 @@ class EasyConnProber(
                 )
             }
         }
+    }
+
+    /** Try starting a pluggable [DashProtocolProvider] (e.g. Kove / ThinkerRide SoftAP). */
+    private fun tryProtocolProvider(
+        provider: DashProtocolProvider,
+        bikeIp: Inet4Address,
+        myIp: Inet4Address,
+        network: Network?,
+    ): Boolean {
+        if (!running) return false
+        val engine = provider.create(context, log)
+        log("[PROTOCOL] Initializing ${engine.engineName} protocol engine on ${bikeIp.hostAddress}")
+        val panel = BikeProfileHolder.active.panelSize
+        val aa = BikeProfileHolder.aaVideo
+        val w = when {
+            panel != null && panel.first >= 64 -> panel.first
+            aa.width >= 64 -> aa.width
+            negW >= 64 -> negW
+            else -> 600
+        }
+        val h = when {
+            panel != null && panel.second >= 64 -> panel.second
+            aa.height >= 64 -> aa.height
+            negH >= 64 -> negH
+            else -> 1024
+        }
+        negW = w
+        negH = h
+
+        engine.onDashConnected = {
+            lastFrameAt = System.currentTimeMillis()
+            if (engine.requiresPushVideoRelay) {
+                val shared = AaVideoBridge.pipeline
+                if (shared != null) {
+                    video = shared
+                    ownsVideo = false
+                    try {
+                        shared.configureBikeCanvas(w, h, force = true)
+                        val fps = BikeProfileHolder.active.videoFrameRate.coerceIn(5, 30)
+                        shared.setFrameCap(fps)
+                        log("[PROTOCOL] configured AA bike canvas ${w}x${h} @${fps}fps")
+                    } catch (e: Exception) {
+                        log("[PROTOCOL] configureBikeCanvas failed: ${e.message}")
+                    }
+                } else if (video == null || !video!!.isAlive) {
+                    val vp = VideoPipeline(context, w, h, log)
+                    vp.start()
+                    video = vp
+                    ownsVideo = true
+                    log("[PROTOCOL] started owned VideoPipeline ${w}x${h}")
+                }
+                val v = video
+                if (v != null && v.isAlive) {
+                    customRelay?.stop()
+                    val relay = VideoStreamRelay(v, engine, log)
+                    relay.start()
+                    customRelay = relay
+                }
+            }
+            ConnectionState.set(Phase.STREAMING, "${engine.engineName} streaming (${w}x${h})")
+            log("[PROTOCOL] *** Dash connected — streaming H264 over ${engine.engineName} (${w}x${h}) ***")
+        }
+
+        engine.onDashDisconnected = {
+            log("[PROTOCOL] ${engine.engineName} dash disconnected")
+            customRelay?.stop()
+            customRelay = null
+        }
+
+        val ok = engine.start(network, bikeIp, myIp, w, h)
+        if (!ok) {
+            engine.stop()
+            return false
+        }
+
+        customEngine = engine
+        probed = true
+        everConnected = true
+        lastFrameAt = System.currentTimeMillis()
+
+        log("[PROTOCOL] *** ${engine.engineName} running on ${myIp.hostAddress} — waiting for dash connection ***")
+        return true
     }
 
     /** Try MOTOMORINI Yunmo TCP after EasyConn discovery fails. */
@@ -639,16 +768,30 @@ class EasyConnProber(
                     if (bi == null || mi == null) { log("[reconnect] no cached IPs — abort"); return@thread }
                     probed = false
                     framesSent = 0   // so the first frame after reconnect re-signals STREAMING
+                    try { customRelay?.stop() } catch (_: Exception) {}
+                    customRelay = null
+                    try { customEngine?.stop() } catch (_: Exception) {}
+                    customEngine = null
                     try { yunmo?.stop() } catch (_: Exception) {}
                     yunmo = null
-                    // Fast path for reconnect — classic wake → NSD → Yunmo SoftAP :8200.
-                    probeTarget(bi, BIKE_PROBE_PORT, mi, network, attempts = 2)
-                    if (!probed && running && liveConns.get() == 0) {
-                        val ep = EasyConnDiscovery.discoverNsd(context, log)
-                        if (ep != null) probeTarget(ep.host, ep.port, mi, network, attempts = 2)
-                    }
-                    if (!probed && running && liveConns.get() == 0) {
-                        tryYunmoFallback(bi, network)
+                    val dedicated = DashProtocolRegistry.findProviderFor(BikeProfileHolder.active)
+                    if (dedicated != null) {
+                        tryProtocolProvider(dedicated, bi, mi, network)
+                    } else {
+                        // Fast path for reconnect — classic wake → NSD → Yunmo SoftAP :8200 → fallback providers.
+                        probeTarget(bi, BIKE_PROBE_PORT, mi, network, attempts = 2)
+                        if (!probed && running && liveConns.get() == 0) {
+                            val ep = EasyConnDiscovery.discoverNsd(context, log)
+                            if (ep != null) probeTarget(ep.host, ep.port, mi, network, attempts = 2)
+                        }
+                        if (!probed && running && liveConns.get() == 0) {
+                            tryYunmoFallback(bi, network)
+                        }
+                        if (!probed && running && liveConns.get() == 0) {
+                            for (provider in DashProtocolRegistry.fallbackProviders()) {
+                                if (tryProtocolProvider(provider, bi, mi, network)) break
+                            }
+                        }
                     }
                     // Give the dash a moment to connect back before deciding to try again.
                     try { Thread.sleep(2500) } catch (_: InterruptedException) { return@thread }

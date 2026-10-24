@@ -420,6 +420,9 @@
     <string name="pref_profile_cfdl26_land">CFDL26 landscape touch</string>
     <string name="pref_profile_cfdl26_port">CFDL26 portrait (handlebar-primary)</string>
     <string name="pref_profile_clc450">544×512 near-square</string>
+    <string name="pref_profile_kove_800x">Kove 800X (ThinkerRide portrait 600×1024)</string>
+    <string name="pref_profile_kove_450_rally">Kove 450 (ThinkerRide landscape 1024×600)</string>
+    <string name="pref_profile_kove_auto">Kove / ThinkerRide auto-detect</string>
     <string name="pref_map_theme_day">Day (light)</string>
     <string name="pref_map_theme_night">Night (dark)</string>
     <string name="pref_dbltap_fast">200 ms — snappier singles</string>

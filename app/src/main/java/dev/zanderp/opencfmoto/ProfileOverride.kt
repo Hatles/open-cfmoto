@@ -18,6 +18,9 @@ enum class ProfileOverride(val id: String, val shortLabel: String, val detail: S
     CFDL26_LAND("cfdl26_land", "800MT", "CFDL26 landscape touch", R.string.pref_profile_cfdl26_land),
     CFDL26_PORT("cfdl26_port", "1000 MT-X", "CFDL26 portrait (handlebar-primary)", R.string.pref_profile_cfdl26_port),
     CLC450("clc450", "CL‑C450", "544×512 near-square", R.string.pref_profile_clc450),
+    KOVE_800X("kove_800x", "Kove 800X", "Kove 800X portrait 600×1024", R.string.pref_profile_kove_800x),
+    KOVE_450_RALLY("kove_450_rally", "Kove 450", "Kove 450 landscape 1024×600", R.string.pref_profile_kove_450_rally),
+    KOVE_AUTO("kove_auto", "Kove Auto", "Kove / ThinkerRide Auto", R.string.pref_profile_kove_auto),
     ;
 
     fun resolve(): BikeProfile? = when (this) {
@@ -28,6 +31,9 @@ enum class ProfileOverride(val id: String, val shortLabel: String, val detail: S
         CFDL26_LAND -> Cfdl26LandscapeProfile
         CFDL26_PORT -> Cfdl26PortraitProfile
         CLC450 -> ClC450Profile
+        KOVE_800X -> Kove800XProfile
+        KOVE_450_RALLY -> Kove450RallyProfile
+        KOVE_AUTO -> KoveGeneralProfile
     }
 
     companion object {
