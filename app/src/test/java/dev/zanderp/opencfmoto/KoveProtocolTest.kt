@@ -113,21 +113,26 @@ class KoveProtocolTest {
             }
         })
 
-        // BACK: status 0
+        // MUSIC/control (verified on a Kove 800X): 0 pause, 1 play, 2 previous, 3 next
         assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"MUSIC\",\"act\":\"control\",\"status\":0}"))
-        assertEquals(DashKey.BACK, lastKey)
+        assertEquals(DashKey.PAUSE, lastKey)
+        assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"MUSIC\",\"act\":\"control\",\"status\":1}"))
+        assertEquals(DashKey.PLAY, lastKey)
+        assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"MUSIC\",\"act\":\"control\",\"status\":2}"))
+        assertEquals(DashKey.PREV_TRACK, lastKey)
+        assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"MUSIC\",\"act\":\"control\",\"status\":3}"))
+        assertEquals(DashKey.NEXT_TRACK, lastKey)
 
-        // ENTER: status 1
+        // MUSIC/get_status is a request, not a key
+        lastKey = null
+        assertFalse(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"MUSIC\",\"act\":\"get_status\"}"))
+        assertEquals(null, lastKey)
+
+        // Legacy unverified KEY/MEDIA shapes keep the D-pad mapping
         assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"KEY\",\"act\":\"key\",\"status\":1}"))
         assertEquals(DashKey.ENTER, lastKey)
-
-        // UP: status 2
         assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"MEDIA\",\"status\":2}"))
         assertEquals(DashKey.UP, lastKey)
-
-        // DOWN: status 3
-        assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"MUSIC\",\"status\":3}"))
-        assertEquals(DashKey.DOWN, lastKey)
 
         // LEFT / RIGHT: status 4 / 5
         assertTrue(decoder.processRawMessage("{\"msg_id\":27,\"func\":\"KEY\",\"status\":4}"))

@@ -50,6 +50,8 @@ class EasyConnProber(
         /** How many times to auto re-probe after a link drop before giving up (user taps Connect). */
         /** Cap before Phase.ERROR; watchdog [rearmFromError] resets this so a bike back in range recovers. */
         private const val MAX_RECONNECT_ATTEMPTS = 20
+        /** Kove TFT took ~15 s between control and video connect on first link; allow margin. */
+        private const val SERVER_ENGINE_RECONNECT_WAIT_MS = 30_000L
         /** Proactive PXC heartbeat interval on each :10922 channel socket (CAR_CTRL + CAR_DATA). */
         private const val PXC_HEARTBEAT_INTERVAL_MS = 2000L
 
@@ -523,6 +525,7 @@ class EasyConnProber(
 
         engine.onDashConnected = {
             lastFrameAt = System.currentTimeMillis()
+            reconnectAttempts = 0   // dash dialled back in — fresh retry budget for the next drop
             if (engine.requiresPushVideoRelay) {
                 val shared = AaVideoBridge.pipeline
                 if (shared != null) {
@@ -728,13 +731,20 @@ class EasyConnProber(
                 log("[:$port] <<< bike connected from ${client.remoteSocketAddress}")
                 everConnected = true
                 reconnectAttempts = 0            // a fresh connection resets the retry budget
-                liveConns.incrementAndGet()
+                val live = liveConns.incrementAndGet()
                 activeClients.add(client)
+                LinkStatusBus.update(LinkKind.CONTROL, LinkState.UP, "$live dash socket(s)")
                 thread(name = "ec-conn-$port", isDaemon = true) {
                     try { readLoop(port, client) }
                     finally {
                         activeClients.remove(client)
-                        if (liveConns.decrementAndGet() == 0) onAllConnectionsClosed()
+                        val left = liveConns.decrementAndGet()
+                        if (left == 0) {
+                            LinkStatusBus.update(LinkKind.CONTROL, LinkState.CONNECTING, "dash disconnected")
+                            onAllConnectionsClosed()
+                        } else {
+                            LinkStatusBus.update(LinkKind.CONTROL, LinkState.UP, "$left dash socket(s)")
+                        }
                     }
                 }
             }
@@ -757,7 +767,9 @@ class EasyConnProber(
         ConnectionState.set(Phase.RECONNECTING, "attempt ${reconnectAttempts + 1}")
         thread(name = "ec-reprobe", isDaemon = true) {
             try {
-                while (running && liveConns.get() == 0 && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                while (running && liveConns.get() == 0 && customEngine?.isConnected != true &&
+                    reconnectAttempts < MAX_RECONNECT_ATTEMPTS
+                ) {
                     reconnectAttempts++
                     // Faster early retries (1s, 1.5s, 2s…) then cap — don't burn the budget on long waits.
                     val backoff = minOf(500L + 500L * reconnectAttempts, 4_000L)
@@ -776,7 +788,18 @@ class EasyConnProber(
                     yunmo = null
                     val dedicated = DashProtocolRegistry.findProviderFor(BikeProfileHolder.active)
                     if (dedicated != null) {
-                        tryProtocolProvider(dedicated, bi, mi, network)
+                        // Server-mode engines (Kove: phone listens, dash dials back) own their sockets,
+                        // so liveConns stays 0. Restarting them every few seconds kills the dash's
+                        // control session before it reopens video (~15 s observed on a Kove 800X):
+                        // keep the fresh engine up and wait for the dash to come back.
+                        val attempt = reconnectAttempts
+                        if (tryProtocolProvider(dedicated, bi, mi, network) &&
+                            awaitServerEngineReconnect()
+                        ) {
+                            log("[reconnect] ${customEngine?.engineName} dash back after attempt $attempt")
+                            return@thread
+                        }
+                        continue
                     } else {
                         // Fast path for reconnect — classic wake → NSD → Yunmo SoftAP :8200 → fallback providers.
                         probeTarget(bi, BIKE_PROBE_PORT, mi, network, attempts = 2)
@@ -800,6 +823,21 @@ class EasyConnProber(
                 reprobing = false
             }
         }
+    }
+
+    /**
+     * After (re)starting a dedicated server-mode engine, wait up to [SERVER_ENGINE_RECONNECT_WAIT_MS]
+     * for the dash to reconnect its video socket. Returns true once streaming resumed.
+     */
+    private fun awaitServerEngineReconnect(): Boolean {
+        val deadline = System.currentTimeMillis() + SERVER_ENGINE_RECONNECT_WAIT_MS
+        while (running && System.currentTimeMillis() < deadline) {
+            val engine = customEngine ?: return false
+            if (engine.isConnected) return true
+            if (!engine.isRunning) return false
+            try { Thread.sleep(500) } catch (_: InterruptedException) { return false }
+        }
+        return customEngine?.isConnected == true
     }
 
     private fun readLoop(port: Int, socket: Socket) {

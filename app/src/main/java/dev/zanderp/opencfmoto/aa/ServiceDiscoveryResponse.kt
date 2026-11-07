@@ -80,6 +80,9 @@ class ServiceDiscoveryResponse
                     // Advertising these (esp. KEY_SCROLL_WHEEL) makes Android Auto render a
                     // focus-navigable UI — the only way to control it on a non-touch dash.
                     AaInput.SUPPORTED_KEYCODES.forEach { inp.addKeycodesSupported(it) }
+                    if (BikeProfileHolder.active.advertisesMediaKeys) {
+                        AaInput.MEDIA_KEYCODES.forEach { inp.addKeycodesSupported(it) }
+                    }
                     // Advertise a touchscreen only on dashes that actually have one. On a non-touch
                     // dash advertising touch would put AA in touch mode with no on-screen focus for
                     // the D-pad/knob to move.

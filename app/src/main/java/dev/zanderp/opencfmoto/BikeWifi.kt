@@ -110,6 +110,7 @@ object BikeWifi {
             .build()
 
         log("requesting Wi-Fi join: $ssid …")
+        LinkStatusBus.update(LinkKind.WIFI, LinkState.CONNECTING, ssid)
         registerCallback()
     }
 
@@ -153,6 +154,7 @@ object BikeWifi {
                 AppHttp.ensureCellularUplink()
                 rejoinAttempts = 0
                 logLinkOnce(network)
+                LinkStatusBus.update(LinkKind.WIFI, LinkState.UP, ssid)
                 if (!firstDelivered) {
                     firstDelivered = true
                     logCb?.invoke("Wi-Fi joined: $ssid (network=$network, bind deferred until AA video)")
@@ -169,6 +171,7 @@ object BikeWifi {
 
             override fun onLost(network: Network) {
                 logCb?.invoke("Wi-Fi lost: $network")
+                LinkStatusBus.update(LinkKind.WIFI, if (active) LinkState.CONNECTING else LinkState.DOWN, ssid)
                 currentNetwork = null
                 linkLogged = false
                 // Drop the process bind immediately. Leaving it pinned to a dead Network causes
@@ -333,6 +336,7 @@ object BikeWifi {
         linkLogged = false
         unbindProcess(cm)
         currentNetwork = null
+        LinkStatusBus.update(LinkKind.WIFI, LinkState.DOWN, ssid)
         log("Wi-Fi released")
     }
 

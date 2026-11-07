@@ -125,6 +125,8 @@ class SetupActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.dpi_180).setOnClickListener { setAaDpi(180) }
         findViewById<MaterialButton>(R.id.dpi_240).setOnClickListener { setAaDpi(240) }
         findViewById<MaterialButton>(R.id.dpi_320).setOnClickListener { setAaDpi(320) }
+        findViewById<MaterialButton>(R.id.dpi_200).setOnClickListener { setAaDpi(200) }
+        findViewById<MaterialButton>(R.id.dpi_custom).setOnClickListener { promptCustomDpi() }
         findViewById<MaterialButton>(R.id.btn_bt_trigger).setOnClickListener { pickBtTrigger() }
         findViewById<MaterialButton>(R.id.theme_auto).setOnClickListener { setMapTheme(MapTheme.AUTO) }
         findViewById<MaterialButton>(R.id.theme_day).setOnClickListener { setMapTheme(MapTheme.DAY) }
@@ -302,6 +304,29 @@ class SetupActivity : AppCompatActivity() {
         VideoPrefs.setResolution(this, m)
         refreshOptions()
         toast(getString(R.string.setup_toast_resolution, getString(m.labelRes)))
+    }
+
+    /** Free-form Android Auto density (e.g. 200 dpi so a portrait dock fits on a Kove 800X). */
+    private fun promptCustomDpi() {
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "$MIN_CUSTOM_DPI–$MAX_CUSTOM_DPI"
+            VideoPrefs.dpiOverride(this@SetupActivity)?.let { setText(it.toString()) }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.setup_aa_dpi_custom_title)
+            .setMessage(getString(R.string.setup_aa_dpi_custom_msg, MIN_CUSTOM_DPI, MAX_CUSTOM_DPI))
+            .setView(input)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val v = input.text.toString().trim().toIntOrNull()
+                if (v == null || v !in MIN_CUSTOM_DPI..MAX_CUSTOM_DPI) {
+                    toast(getString(R.string.setup_aa_dpi_custom_msg, MIN_CUSTOM_DPI, MAX_CUSTOM_DPI))
+                } else {
+                    setAaDpi(v)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun setAaDpi(dpi: Int?) {
@@ -540,6 +565,9 @@ class SetupActivity : AppCompatActivity() {
             R.id.dpi_180 to 180,
             R.id.dpi_240 to 240,
             R.id.dpi_320 to 320,
+            R.id.dpi_200 to 200,
+            // Any value outside the presets lights the "Custom…" segment.
+            R.id.dpi_custom to (dpi?.takeIf { it !in DPI_PRESETS } ?: CUSTOM_DPI_NONE),
         )
         highlight(theme,
             R.id.theme_auto to MapTheme.AUTO,
@@ -747,6 +775,10 @@ class SetupActivity : AppCompatActivity() {
     }
 
     companion object {
+        private val DPI_PRESETS = setOf(160, 180, 200, 240, 320)
+        private const val CUSTOM_DPI_NONE = -1
+        private const val MIN_CUSTOM_DPI = 80
+        private const val MAX_CUSTOM_DPI = 480
         private const val REQ_PERMS = 42
         private const val PREFS = "opencfmoto_bike"
         private const val KEY_SEEN = "setup_seen"

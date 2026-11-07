@@ -37,6 +37,8 @@ enum class DashKey {
     PREV_TRACK,
     NEXT_TRACK,
     PLAY_PAUSE,
+    PLAY,
+    PAUSE,
 }
 
 /**
@@ -135,20 +137,27 @@ object AaDashInputDispatcher : DashInputListener {
             DashKey.BACK -> AaVideoBridge.keySink?.invoke(AaInput.KEY_BACK)
             DashKey.HOME -> AaVideoBridge.keySink?.invoke(AaInput.KEY_HOME)
             DashKey.ASSISTANT -> AaVideoBridge.keySink?.invoke(AaInput.KEY_ASSISTANT)
-            DashKey.PREV_TRACK -> {
-                AaVideoBridge.keySink?.invoke(AaInput.KEY_LEFT)
-                AaVideoBridge.scrollSink?.invoke(-1)
-            }
-            DashKey.NEXT_TRACK -> {
-                AaVideoBridge.keySink?.invoke(AaInput.KEY_RIGHT)
-                AaVideoBridge.scrollSink?.invoke(1)
-            }
-            DashKey.PLAY_PAUSE -> AaVideoBridge.keySink?.invoke(AaInput.KEY_ENTER)
+            // Media keys: real media keycodes so Android Auto drives the playing app
+            // (advertised in service discovery when the profile sets advertisesMediaKeys).
+            DashKey.PREV_TRACK -> sendMedia(AaInput.KEY_MEDIA_PREVIOUS)
+            DashKey.NEXT_TRACK -> sendMedia(AaInput.KEY_MEDIA_NEXT)
+            DashKey.PLAY_PAUSE -> sendMedia(AaInput.KEY_MEDIA_PLAY_PAUSE)
+            DashKey.PLAY -> sendMedia(AaInput.KEY_MEDIA_PLAY)
+            DashKey.PAUSE -> sendMedia(AaInput.KEY_MEDIA_PAUSE)
         }
     }
 
     override fun onTouch(action: Int, pointerId: Int, canvasX: Int, canvasY: Int) {
         AaVideoBridge.touchSink?.invoke(action, pointerId, canvasX, canvasY)
+    }
+
+    private fun sendMedia(keycode: Int) {
+        val sink = AaVideoBridge.keySink
+        if (sink == null) {
+            dev.zanderp.opencfmoto.LogBus.log("[INPUT] media key $keycode dropped — no Android Auto session")
+            return
+        }
+        sink(keycode)
     }
 }
 

@@ -62,6 +62,7 @@ object ScreenMargins {
             .putInt("left", userLeft).putInt("right", userRight)
             .apply()
         AaVideoBridge.pipeline?.refreshScreenMargins()
+        noteAaLayoutRestart()
     }
 
     /** Back to the active profile's defaults (not necessarily zero). */
@@ -70,6 +71,17 @@ object ScreenMargins {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putBoolean("customised", false).apply()
         AaVideoBridge.pipeline?.refreshScreenMargins()
+        noteAaLayoutRestart()
+    }
+
+    /** On dashes where margins shape AA's layout, the new window applies on the next AA session. */
+    @Volatile private var restartNoteLogged = false
+
+    private fun noteAaLayoutRestart() {
+        if (BikeProfileHolder.active.marginsShapeAaLayout && !restartNoteLogged) {
+            restartNoteLogged = true
+            LogBus.log("[COMPOSITOR] margins reshape Android Auto's layout on this dash — reconnect to apply fully")
+        }
     }
 
     fun summary(): String = when {

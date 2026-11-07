@@ -416,4 +416,24 @@
     <string name="setup_anonymous_telemetry_on">Activé — pings &amp; crash anonymes</string>
     <string name="setup_anonymous_telemetry_off">Désactivé — rien n’est envoyé</string>
     <string name="setup_anonymous_id">Id anonyme : %1$s</string>
+    <!-- Link status chips (main screen) -->
+    <string name="link_wifi">Wi‑Fi</string>
+    <string name="link_ble">BLE</string>
+    <string name="link_control">Contrôle</string>
+    <string name="link_video">Vidéo</string>
+    <string name="link_heartbeat">Heartbeat</string>
+    <string name="link_android_auto">Android Auto</string>
+    <string name="link_state_down">coupé</string>
+    <string name="link_state_connecting">connexion…</string>
+    <string name="link_state_up">connecté</string>
+    <string name="link_state_error">erreur</string>
+    <string name="link_detail_toast">%1$s : %2$s depuis %3$s s%4$s</string>
+    <string name="link_summary">Liens %1$d/%2$d OK</string>
+    <string name="link_summary_cd">Liens : %1$d sur %2$d connectés. %3$s. Toucher deux fois pour %4$s.</string>
+    <string name="link_action_expand">afficher le détail</string>
+    <string name="link_action_collapse">masquer le détail</string>
+    <string name="link_item">%1$s — %2$s</string>
+    <string name="setup_aa_dpi_custom">Autre…</string>
+    <string name="setup_aa_dpi_custom_title">DPI Android Auto</string>
+    <string name="setup_aa_dpi_custom_msg">Saisissez une densité entre %1$d et %2$d. Plus bas = plus de contenu, texte plus petit. Reconnectez pour appliquer.</string>
 </resources>

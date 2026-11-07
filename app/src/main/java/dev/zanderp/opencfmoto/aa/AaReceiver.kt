@@ -10,6 +10,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import dev.zanderp.opencfmoto.AaVideoBridge
 import dev.zanderp.opencfmoto.BikeWifi
+import dev.zanderp.opencfmoto.LinkKind
+import dev.zanderp.opencfmoto.LinkState
+import dev.zanderp.opencfmoto.LinkStatusBus
 import dev.zanderp.opencfmoto.NightPrefs
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -84,6 +87,7 @@ class AaReceiver(
     fun start() {
         if (running) { log("[AA] already running"); return }
         running = true
+        LinkStatusBus.update(LinkKind.ANDROID_AUTO, LinkState.CONNECTING, "waiting for Android Auto")
         AaLog.sink = log
         ConscryptInitializer.initialize()
 
@@ -166,6 +170,7 @@ class AaReceiver(
         dialThread?.interrupt(); dialThread = null
         releaseSession()
         AaLog.sink = null
+        LinkStatusBus.update(LinkKind.ANDROID_AUTO, LinkState.DOWN)
         log("[AA] receiver stopped")
     }
 
@@ -195,6 +200,11 @@ class AaReceiver(
         t.onQuit = { clean ->
             val userExit = t.wasUserExit
             log("[AA] transport quit (clean=$clean, userExit=$userExit)")
+            LinkStatusBus.update(
+                LinkKind.ANDROID_AUTO,
+                if (running) LinkState.CONNECTING else LinkState.DOWN,
+                "session ended",
+            )
             AaVideoBridge.aaSessionLive = false
             AaVideoBridge.aaDecoding = false
             AaVideoBridge.touchSink = null
@@ -212,6 +222,7 @@ class AaReceiver(
             try { onSessionEnded?.invoke(userExit) } catch (_: Exception) {}
         }
         transport = t
+        LinkStatusBus.update(LinkKind.ANDROID_AUTO, LinkState.UP, "session live")
         AaVideoBridge.aaSessionLive = true
         AaVideoBridge.aaSessionSeen = true
         AaVideoBridge.aaDecoding = false

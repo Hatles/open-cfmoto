@@ -157,6 +157,25 @@ object KovePacketBuilder {
             .put("msg_source", 2)
             .put("status", status)
 
+    /** Phone → dash playback state (`status` 1 = playing, 0 = paused) for the TFT music widget. */
+    fun buildMusicStatus(playing: Boolean): JSONObject =
+        JSONObject()
+            .put("msg_id", 27)
+            .put("func", "MUSIC")
+            .put("act", "ret_status")
+            .put("status", if (playing) 1 else 0)
+
+    /** Phone → dash now-playing metadata for the TFT music widget. */
+    fun buildMusicInfo(title: String, author: String, album: String = ""): JSONObject =
+        JSONObject()
+            .put("msg_id", 27)
+            .put("func", "MUSIC")
+            .put("act", "ret_msg")
+            .put("title", title)
+            .put("author", author)
+            .put("album", album)
+            .put("lyrics", "")
+
     // ─── Cursor-Based Stream Parser for TCP Port 17818 ──────────────
 
     /**

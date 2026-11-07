@@ -50,6 +50,17 @@ class AaInput(
         /** KEYCODE_SEARCH — what a head unit sends for its "voice / Assistant" button. */
         const val KEY_ASSISTANT = 84
 
+        // Media keys (KeyEvent.KEYCODE_MEDIA_*), advertised only for dashes that send music controls.
+        const val KEY_MEDIA_PLAY_PAUSE = 85
+        const val KEY_MEDIA_NEXT = 87
+        const val KEY_MEDIA_PREVIOUS = 88
+        const val KEY_MEDIA_PLAY = 126
+        const val KEY_MEDIA_PAUSE = 127
+
+        val MEDIA_KEYCODES = intArrayOf(
+            KEY_MEDIA_PLAY_PAUSE, KEY_MEDIA_NEXT, KEY_MEDIA_PREVIOUS, KEY_MEDIA_PLAY, KEY_MEDIA_PAUSE,
+        )
+
         /** All keycodes we advertise — declared to AA so it enables rotary/focus navigation. */
         val SUPPORTED_KEYCODES = intArrayOf(
             KEY_SCROLL_WHEEL, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_ENTER, KEY_BACK, KEY_HOME,

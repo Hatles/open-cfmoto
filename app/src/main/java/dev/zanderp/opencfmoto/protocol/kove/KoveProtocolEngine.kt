@@ -8,6 +8,9 @@ import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import dev.zanderp.opencfmoto.BikeMemory
+import dev.zanderp.opencfmoto.LinkKind
+import dev.zanderp.opencfmoto.LinkState
+import dev.zanderp.opencfmoto.LinkStatusBus
 import dev.zanderp.opencfmoto.protocol.DashBleCompanion
 import dev.zanderp.opencfmoto.protocol.DashInputListener
 import dev.zanderp.opencfmoto.protocol.DashProtocolEngine
@@ -65,6 +68,15 @@ class KoveProtocolEngine(
         private const val VIDEO_HB_INTERVAL_MS = 2000L
         private const val HANDSHAKE_SETTLE_DELAY_MS = 100L
         private const val BLE_REINIT_DELAY_MS = 2000L
+        private const val RX_LOG_MAX_CHARS = 400
+        private const val BIND_ATTEMPTS = 10
+        /** Off: tested on a Kove 800X (2026-11-07) — the TFT ignored it and sent no MUSIC keys. */
+        private const val MUSIC_ANNOUNCE_ENABLED = false
+        private const val MUSIC_ANNOUNCE_INTERVAL_MS = 5000L
+        private const val MUSIC_TITLE = "OpenCfMoto"
+        private const val MUSIC_AUTHOR = "Android Auto"
+        private const val MUSIC_ALBUM = "Kove"
+        private const val BIND_RETRY_DELAY_MS = 300L
     }
 
     override val engineName: String = "Kove / ThinkerRide"
@@ -82,6 +94,11 @@ class KoveProtocolEngine(
 
     private val _lastFrameAt = AtomicLong(0L)
     override val lastFrameAt: Long get() = _lastFrameAt.get()
+
+    /** Diagnostics: last time anything (heartbeat or JSON) arrived from the dash on :17818. */
+    private val lastControlRxAt = AtomicLong(0L)
+    private val controlHeartbeatsRx = AtomicInteger(0)
+    private val controlMessagesRx = AtomicInteger(0)
 
     override var streamWidth: Int = 0
         private set
@@ -125,6 +142,7 @@ class KoveProtocolEngine(
 
     private var videoKeepAliveWorker: Thread? = null
     private var dedicatedKeepAliveWorker: Thread? = null
+    private var musicAnnounceWorker: Thread? = null
     private var videoEofMonitorWorker: Thread? = null
 
     var bleManager: DashBleCompanion? = null
@@ -144,6 +162,9 @@ class KoveProtocolEngine(
         _framesSent.set(0)
         _lastFrameAt.set(0L)
 
+        LinkStatusBus.update(LinkKind.CONTROL, LinkState.CONNECTING, "listening :$PORT_CONTROL")
+        LinkStatusBus.update(LinkKind.VIDEO, LinkState.CONNECTING, "listening :$PORT_VIDEO")
+        LinkStatusBus.update(LinkKind.HEARTBEAT, LinkState.CONNECTING, "listening :$PORT_HEARTBEAT")
         log("[KOVE] Launching servers (Video :$PORT_VIDEO, Control :$PORT_CONTROL, Heartbeat :$PORT_HEARTBEAT) at ${width}x${height}")
 
         videoAcceptWorker = spawnDaemon("Kove-VideoAccept") {
@@ -151,6 +172,7 @@ class KoveProtocolEngine(
                 try { videoPeer?.close() } catch (_: Exception) {}
                 videoPeer = peer
                 log("[KOVE] Dash connected on video port :$PORT_VIDEO (${peer.inetAddress.hostAddress}:${peer.port})")
+                LinkStatusBus.update(LinkKind.VIDEO, LinkState.UP, "${peer.inetAddress.hostAddress} :$PORT_VIDEO")
                 runVideoSession(peer)
             }
         }
@@ -160,6 +182,7 @@ class KoveProtocolEngine(
                 try { controlPeer?.close() } catch (_: Exception) {}
                 controlPeer = peer
                 log("[KOVE] Dash connected on control port :$PORT_CONTROL (${peer.inetAddress.hostAddress}:${peer.port})")
+                LinkStatusBus.update(LinkKind.CONTROL, LinkState.UP, "${peer.inetAddress.hostAddress} :$PORT_CONTROL")
                 runControlSession(peer)
             }
         }
@@ -169,11 +192,13 @@ class KoveProtocolEngine(
                 try { heartbeatPeer?.close() } catch (_: Exception) {}
                 heartbeatPeer = peer
                 log("[KOVE] Dash connected on heartbeat port :$PORT_HEARTBEAT (${peer.inetAddress.hostAddress}:${peer.port})")
+                LinkStatusBus.update(LinkKind.HEARTBEAT, LinkState.UP, "${peer.inetAddress.hostAddress} :$PORT_HEARTBEAT")
                 startDedicatedHeartbeatWorker(peer)
             }
         }
 
         autoStartBleCompanion()
+        if (MUSIC_ANNOUNCE_ENABLED) startMusicAnnouncer()
         return true
     }
 
@@ -188,6 +213,8 @@ class KoveProtocolEngine(
         videoKeepAliveWorker?.interrupt()
         dedicatedKeepAliveWorker?.interrupt()
         videoEofMonitorWorker?.interrupt()
+        musicAnnounceWorker?.interrupt()
+        musicAnnounceWorker = null
 
         videoKeepAliveWorker = null
         dedicatedKeepAliveWorker = null
@@ -212,6 +239,9 @@ class KoveProtocolEngine(
 
         bleManager?.disconnect()
         bleManager = null
+        LinkStatusBus.update(LinkKind.CONTROL, LinkState.DOWN)
+        LinkStatusBus.update(LinkKind.VIDEO, LinkState.DOWN)
+        LinkStatusBus.update(LinkKind.HEARTBEAT, LinkState.DOWN)
     }
 
     override fun sendVideoFrame(nalUnits: ByteArray, timestampUs: Long, isKeyFrame: Boolean): Boolean {
@@ -285,16 +315,7 @@ class KoveProtocolEngine(
         onClientAccepted: (Socket) -> Unit,
     ) {
         try {
-            val server = ServerSocket().apply {
-                reuseAddress = true
-                soTimeout = ACCEPT_TIMEOUT_MS
-                val endpoint = if (bindAddress != null) {
-                    InetSocketAddress(bindAddress, port)
-                } else {
-                    InetSocketAddress(port)
-                }
-                bind(endpoint)
-            }
+            val server = bindWithRetry(port, bindAddress) ?: return
             registerServer(server)
             log("[KOVE] Listening on TCP :$port")
 
@@ -315,6 +336,36 @@ class KoveProtocolEngine(
         } catch (e: Exception) {
             log("[KOVE] Failed to bind TCP :$port: ${e.message}")
         }
+    }
+
+    /**
+     * Closing a [ServerSocket] that another thread is blocked in `accept()` on can release the port
+     * a little later on Android, so a quick engine restart may hit EADDRINUSE. Retry briefly.
+     */
+    private fun bindWithRetry(port: Int, bindAddress: Inet4Address?): ServerSocket? {
+        var lastError: Exception? = null
+        repeat(BIND_ATTEMPTS) { attempt ->
+            if (!engineActive.get()) return null
+            val server = ServerSocket()
+            try {
+                server.reuseAddress = true
+                server.soTimeout = ACCEPT_TIMEOUT_MS
+                val endpoint = if (bindAddress != null) {
+                    InetSocketAddress(bindAddress, port)
+                } else {
+                    InetSocketAddress(port)
+                }
+                server.bind(endpoint)
+                if (attempt > 0) log("[KOVE] Bound TCP :$port after ${attempt + 1} attempts")
+                return server
+            } catch (e: Exception) {
+                lastError = e
+                closeQuietly(server)
+                try { Thread.sleep(BIND_RETRY_DELAY_MS) } catch (_: InterruptedException) { return null }
+            }
+        }
+        log("[KOVE] Failed to bind TCP :$port: ${lastError?.message}")
+        return null
     }
 
     // ─── Video Session (:15456) ─────────────────────────────────────
@@ -351,6 +402,7 @@ class KoveProtocolEngine(
             videoEofMonitorWorker = null
             closeQuietly(socket)
             log("[KOVE] Video session closed")
+            markWaiting(LinkKind.VIDEO, PORT_VIDEO)
             onDashDisconnected?.invoke()
 
             if (engineActive.get()) {
@@ -390,9 +442,13 @@ class KoveProtocolEngine(
             val scratch = ByteArray(1024)
             try {
                 while (engineActive.get() && videoSessionOpen.get() && !socket.isClosed) {
-                    if (input.read(scratch) == -1) {
-                        log("[KOVE] Dash closed video socket (EOF)")
+                    val n = input.read(scratch)
+                    if (n == -1) {
+                        log("[KOVE] Dash closed video socket (EOF) — ${controlLinkSummary()}")
                         break
+                    }
+                    if (n > 0) {
+                        log("[KOVE-RX] :$PORT_VIDEO ${n}B ${hexPreview(scratch, n)}")
                     }
                 }
             } catch (_: Exception) {
@@ -410,6 +466,9 @@ class KoveProtocolEngine(
             val out = socket.getOutputStream()
             controlOut = out
             controlSessionOpen.set(true)
+            lastControlRxAt.set(System.currentTimeMillis())
+            controlHeartbeatsRx.set(0)
+            controlMessagesRx.set(0)
 
             out.write(KovePacketBuilder.buildTucQueryPacket())
             out.flush()
@@ -420,12 +479,14 @@ class KoveProtocolEngine(
                 if (activationSent.compareAndSet(false, true)) {
                     try {
                         Thread.sleep(HANDSHAKE_SETTLE_DELAY_MS)
-                        for (frame in KovePacketBuilder.buildBinaryHandshakePackets()) {
-                            out.write(frame)
+                        synchronized(out) {
+                            for (frame in KovePacketBuilder.buildBinaryHandshakePackets()) {
+                                out.write(frame)
+                            }
+                            out.write(KovePacketBuilder.buildInsideNaviQuery(2))
+                            out.write(KovePacketBuilder.buildInsideNaviQuery(1))
+                            out.flush()
                         }
-                        out.write(KovePacketBuilder.buildInsideNaviQuery(2))
-                        out.write(KovePacketBuilder.buildInsideNaviQuery(1))
-                        out.flush()
                         log("[KOVE] Sent binary activation & INSIDENAVI handshake on :$PORT_CONTROL")
                     } catch (e: Exception) {
                         log("[KOVE] Activation sequence failed: ${e.message}")
@@ -451,7 +512,8 @@ class KoveProtocolEngine(
             controlSessionOpen.set(false)
             controlOut = null
             closeQuietly(socket)
-            log("[KOVE] Control session closed")
+            log("[KOVE] Control session closed — ${controlLinkSummary()}")
+            markWaiting(LinkKind.CONTROL, PORT_CONTROL)
         }
     }
 
@@ -475,13 +537,21 @@ class KoveProtocolEngine(
         for (event in events) {
             when (event) {
                 is ControlStreamEvent.HeartbeatPing -> {
+                    lastControlRxAt.set(System.currentTimeMillis())
+                    val count = controlHeartbeatsRx.incrementAndGet()
+                    if (count == 1) log("[KOVE-RX] :$PORT_CONTROL first heartbeat from dash — echoing")
                     try {
-                        out.write(heartbeatReply)
-                        out.flush()
+                        synchronized(out) {
+                            out.write(heartbeatReply)
+                            out.flush()
+                        }
                     } catch (_: Exception) {}
                     onPeerActivity()
                 }
                 is ControlStreamEvent.ControlMessage -> {
+                    lastControlRxAt.set(System.currentTimeMillis())
+                    controlMessagesRx.incrementAndGet()
+                    log("[KOVE-RX] :$PORT_CONTROL ${event.payload.take(RX_LOG_MAX_CHARS)}")
                     inputDecoder.processRawMessage(event.payload)
                     onPeerActivity()
                 }
@@ -505,9 +575,65 @@ class KoveProtocolEngine(
             } catch (_: Exception) {
             } finally {
                 closeQuietly(socket)
+                markWaiting(LinkKind.HEARTBEAT, PORT_HEARTBEAT)
             }
         }
     }
+
+    /**
+     * Experiment: the TFT may only forward handlebar media keys (`MUSIC/control`) while it believes
+     * the phone is playing. Periodically announce a playing state + metadata over BLE and `:17818`.
+     */
+    private fun startMusicAnnouncer() {
+        musicAnnounceWorker?.interrupt()
+        musicAnnounceWorker = spawnDaemon("Kove-MusicAnnounce") {
+            var sentBle = 0
+            var sentTcp = 0
+            try {
+                while (engineActive.get()) {
+                    Thread.sleep(MUSIC_ANNOUNCE_INTERVAL_MS)
+                    val status = KovePacketBuilder.buildMusicStatus(playing = true)
+                    val info = KovePacketBuilder.buildMusicInfo(MUSIC_TITLE, MUSIC_AUTHOR, MUSIC_ALBUM)
+                    val ble = bleManager as? KoveBleManager
+                    if (ble?.isSessionReady == true) {
+                        ble.enqueueJson(info)
+                        ble.enqueueJson(status)
+                        if (sentBle++ == 0) log("[KOVE-MUSIC] announcing playing state over BLE: $status $info")
+                    }
+                    val out = controlOut
+                    if (out != null && controlSessionOpen.get()) {
+                        try {
+                            synchronized(out) {
+                                out.write(KovePacketBuilder.buildJsonControlPacket(info.toString()))
+                                out.write(KovePacketBuilder.buildJsonControlPacket(status.toString()))
+                                out.flush()
+                            }
+                            if (sentTcp++ == 0) log("[KOVE-MUSIC] announcing playing state on :$PORT_CONTROL")
+                        } catch (e: Exception) {
+                            log("[KOVE-MUSIC] :$PORT_CONTROL write failed: ${e.message}")
+                        }
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+
+    /** A session socket closed: back to "waiting for the dash" while the engine still listens. */
+    private fun markWaiting(kind: LinkKind, port: Int) {
+        if (engineActive.get()) LinkStatusBus.update(kind, LinkState.CONNECTING, "listening :$port")
+    }
+
+    private fun controlLinkSummary(): String {
+        val last = lastControlRxAt.get()
+        val ago = if (last == 0L) "never" else "${System.currentTimeMillis() - last}ms ago"
+        val ble = (bleManager as? KoveBleManager)?.isSessionReady == true
+        return "control open=${controlSessionOpen.get()} lastRx=$ago " +
+            "hbRx=${controlHeartbeatsRx.get()} msgRx=${controlMessagesRx.get()} ble=$ble"
+    }
+
+    private fun hexPreview(buf: ByteArray, len: Int): String =
+        buf.take(minOf(len, 32)).joinToString(" ") { "%02x".format(it) } + if (len > 32) " …" else ""
 
     private fun spawnDaemon(name: String, block: () -> Unit): Thread =
         Thread(block, name).apply {

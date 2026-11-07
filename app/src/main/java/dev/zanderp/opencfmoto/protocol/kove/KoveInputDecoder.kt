@@ -48,6 +48,12 @@ class KoveInputDecoder(
             return DashKey.ASSISTANT
         }
 
+        // Verified on a Kove 800X (2026-11-07): the TFT only sends these from its own MUSIC screen
+        // (never during projection). Up = previous track, Down = next, ENT toggles play (1) / pause (0).
+        if (func == "MUSIC" && act == "CONTROL") {
+            return mapMusicControl(obj.optInt("status", -1))
+        }
+
         val isKeyCategory = func in KEY_FUNCTIONS
         val isKeyAction = act.isEmpty() || act in KEY_ACTIONS
         if (!isKeyCategory || !isKeyAction) return null
@@ -102,7 +108,16 @@ class KoveInputDecoder(
     }
 
     companion object {
-        private val KEY_FUNCTIONS = setOf("MUSIC", "KEY", "MEDIA")
+        /** Unverified legacy shapes kept for other firmwares; MUSIC/control is handled above. */
+        private val KEY_FUNCTIONS = setOf("KEY", "MEDIA")
+
+        fun mapMusicControl(status: Int): DashKey? = when (status) {
+            0 -> DashKey.PAUSE
+            1 -> DashKey.PLAY
+            2 -> DashKey.PREV_TRACK
+            3 -> DashKey.NEXT_TRACK
+            else -> null
+        }
         private val KEY_ACTIONS = setOf("CONTROL", "KEY")
 
         fun mapStatusToKey(status: Int): DashKey? = when (status) {

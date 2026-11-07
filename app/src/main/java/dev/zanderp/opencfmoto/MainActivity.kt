@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusIcon: android.widget.ImageView
     private lateinit var statusProgress: View
     private lateinit var bikeView: TextView
+    private lateinit var linkView: LinkStatusView
     private lateinit var connectBtn: Button
     private lateinit var toggleLogBtn: Button
     private lateinit var prober: EasyConnProber
@@ -191,6 +192,7 @@ class MainActivity : AppCompatActivity() {
             tearDownForModeSwitch(clearMap = true, clearMirror = true)
             applyProfile(qr)
             val bikeName = BikeMemory.lastBikeName(this) ?: qr.ssid
+            LinkStatusBus.clear()   // new session: only the links this bike's protocol uses reappear
             ConnectionState.set(Phase.STARTING_AA, bikeName)
             log("→ starting Android Auto receiver (loopback self-mode). Ensure Android Auto is installed & set up.")
 
@@ -420,6 +422,7 @@ class MainActivity : AppCompatActivity() {
         logPanel = findViewById(R.id.log_panel)
         tipsPanel = findViewById(R.id.tips_panel)
         statusView = findViewById(R.id.status_view)
+        linkView = LinkStatusView(findViewById(R.id.link_status_group))
         statusIcon = findViewById(R.id.status_icon)
         statusProgress = findViewById(R.id.status_progress)
         bikeView = findViewById(R.id.bike_view)
@@ -504,6 +507,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { renderStatus(phase, detail) }
         }
         renderStatus(ConnectionState.phase, ConnectionState.detail)
+        LinkStatusBus.listener = { links -> runOnUiThread { renderLinks(links) } }
+        renderLinks(LinkStatusBus.snapshot())
         refreshBikeLabel()
 
         // Reuse the process-global prober if one already exists (e.g. this activity was recreated
@@ -811,6 +816,7 @@ class MainActivity : AppCompatActivity() {
         DashRemote.setTypeOnPhoneHandler(null)
         LogBus.listener = null
         ConnectionState.listener = null
+        LinkStatusBus.listener = null
         // When the Android Auto receiver service is running, the whole AA→bike chain (receiver +
         // encoder in the FGS, plus the Wi-Fi + prober in process globals) must OUTLIVE this activity:
         // launching Google Android Auto can destroy/recreate MainActivity mid-hand-off, and tearing
@@ -859,6 +865,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Update the big status header + Connect button label from a [ConnectionState] transition. */
+    /** Collapsible link recap (overall dot + "Links n/m up"); tap expands the per-link list. */
+    private fun renderLinks(links: List<LinkStatus>) {
+        if (!::linkView.isInitialized) return
+        linkView.render(links)
+    }
+
     private fun renderStatus(phase: Phase, detail: String) {
         statusView.text = getString(phase.labelRes)
         bikeView.text = if (detail.isNotBlank()) detail else bikeLabelText()

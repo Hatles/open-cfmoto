@@ -131,6 +131,20 @@ interface BikeProfile {
      */
     val defaultMargins: IntArray get() = intArrayOf(0, 0, 0, 0)
 
+    /**
+     * When true, [ScreenMargins] mark areas the dash itself covers (e.g. the Kove TFT draws speed /
+     * RPM bands over the stream), so Auto match-aspect sizes Android Auto's layout to the panel
+     * *minus* those insets: AA lays its UI out inside the visible window instead of being cropped.
+     * Changing margins then needs an Android Auto restart (layout is negotiated at session start).
+     */
+    val marginsShapeAaLayout: Boolean get() = false
+
+    /**
+     * The dash sends music controls (prev/next/play/pause) that should reach Android Auto as real
+     * media keys — so AA must be told it supports KEYCODE_MEDIA_* (e.g. Kove TFT music screen).
+     */
+    val advertisesMediaKeys: Boolean get() = false
+
     /** Protocol family used by this dashboard (OCP). */
     val protocolFamily: DashProtocolFamily get() = DashProtocolFamily.CARBIT
 
@@ -836,14 +850,24 @@ object Cfdl26LandscapeProfile : BikeProfile {
     }
 }
 
+/** Kove 800X ThinkerRide TFT bands (px on the 600x1024 panel), tuned by hand on a real dash (2026-11). */
+private const val KOVE_PORTRAIT_TOP_BAND = 115
+private const val KOVE_PORTRAIT_BOTTOM_BAND = 91
+private const val KOVE_PORTRAIT_DPI = 200
+
 object Kove800XProfile : BikeProfile {
     override val name = "Kove 800X (ThinkerRide)"
     override val protocolFamily = DashProtocolFamily.KOVE
+    override val advertisesMediaKeys = true
     override val requiresSockServerAuth = false
     override val supportsScreenTouch = false
     override val advertisedSupportFunction = 128
     override val panelSize = 600 to 1024
-    override val aaVideo = AaVideoSpec(AaResolution.PORTRAIT_720x1280, dpi = 240)
+    // TFT overlays its own top (speed/gear) and bottom (RPM/fuel/tell-tales) bands on the stream.
+    override val defaultMargins = intArrayOf(KOVE_PORTRAIT_TOP_BAND, KOVE_PORTRAIT_BOTTOM_BAND, 0, 0)
+    override val marginsShapeAaLayout = true
+    // 200 dpi (480→576 dp wide): AA's portrait dock fits whole icons on the 7" TFT (tested 2026-11-07).
+    override val aaVideo = AaVideoSpec(AaResolution.PORTRAIT_720x1280, dpi = KOVE_PORTRAIT_DPI)
     override val forceBaseline: Boolean get() = true
     override val videoBitrate: Int get() = 3_000_000
     override val videoFrameRate: Int get() = 30
@@ -868,6 +892,7 @@ object Kove800XProfile : BikeProfile {
 object Kove450RallyProfile : BikeProfile {
     override val name = "Kove 450 (ThinkerRide)"
     override val protocolFamily = DashProtocolFamily.KOVE
+    override val advertisesMediaKeys = true
     override val requiresSockServerAuth = false
     override val supportsScreenTouch = false
     override val advertisedSupportFunction = 128
@@ -897,11 +922,16 @@ object Kove450RallyProfile : BikeProfile {
 object KoveGeneralProfile : BikeProfile {
     override val name = "Kove / ThinkerRide Auto"
     override val protocolFamily = DashProtocolFamily.KOVE
+    override val advertisesMediaKeys = true
     override val requiresSockServerAuth = false
     override val supportsScreenTouch = false
     override val advertisedSupportFunction = 128
     override val panelSize = 600 to 1024
-    override val aaVideo = AaVideoSpec(AaResolution.PORTRAIT_720x1280, dpi = 240)
+    // TFT overlays its own top (speed/gear) and bottom (RPM/fuel/tell-tales) bands on the stream.
+    override val defaultMargins = intArrayOf(KOVE_PORTRAIT_TOP_BAND, KOVE_PORTRAIT_BOTTOM_BAND, 0, 0)
+    override val marginsShapeAaLayout = true
+    // 200 dpi (480→576 dp wide): AA's portrait dock fits whole icons on the 7" TFT (tested 2026-11-07).
+    override val aaVideo = AaVideoSpec(AaResolution.PORTRAIT_720x1280, dpi = KOVE_PORTRAIT_DPI)
     override val forceBaseline: Boolean get() = true
     override val videoBitrate: Int get() = 2_500_000
     override val videoFrameRate: Int get() = 30

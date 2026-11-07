@@ -272,12 +272,27 @@ object VideoPrefs {
                 detected
             }
         }
-        val margins = AaMargins.forAspect(spec, panel.first, panel.second)
+        val target = if (mode == MatchAspectMode.AUTO) visibleWindow(panel) else panel
+        val margins = AaMargins.forAspect(spec, target.first, target.second)
+        val windowNote = if (target != panel) " (visible window ${target.first}x${target.second} inside dash bands)" else ""
         LogBus.log(
-            "[match-aspect] $mode panel ${panel.first}x${panel.second} → " +
+            "[match-aspect] $mode panel ${panel.first}x${panel.second}$windowNote → " +
                 "AA ${spec.width}x${spec.height} margins ${margins.marginW}x${margins.marginH}",
         )
         return margins
+    }
+
+    /**
+     * For profiles whose dash draws its own overlays ([BikeProfile.marginsShapeAaLayout]), the part of
+     * the panel left after [ScreenMargins]. The compositor insets the stream by the same margins, so
+     * AA's layout then lands exactly in the visible window — no crop, no side bars.
+     */
+    internal fun visibleWindow(panel: Pair<Int, Int>): Pair<Int, Int> {
+        if (!BikeProfileHolder.active.marginsShapeAaLayout || !ScreenMargins.any) return panel
+        val w = panel.first - ScreenMargins.left - ScreenMargins.right
+        val h = panel.second - ScreenMargins.top - ScreenMargins.bottom
+        if (w < panel.first / 2 || h < panel.second / 2) return panel   // nonsense margins — ignore
+        return w to h
     }
 
     /**

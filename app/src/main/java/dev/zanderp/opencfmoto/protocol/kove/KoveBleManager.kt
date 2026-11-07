@@ -13,10 +13,16 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import dev.zanderp.opencfmoto.LinkKind
+import dev.zanderp.opencfmoto.LinkState
+import dev.zanderp.opencfmoto.LinkStatusBus
 import dev.zanderp.opencfmoto.protocol.DashBleCompanion
 import dev.zanderp.opencfmoto.protocol.ProtocolInputDecoder
 import org.json.JSONObject
@@ -53,6 +59,15 @@ class KoveBleManager(
         private const val MSG_TYPE_MIRROR_STATE = 23
         private const val MSG_TYPE_KEEPALIVE = 24
 
+        private const val SCAN_TIMEOUT_MS = 20_000L
+        private const val PAIR_FALLBACK_DELAY_MS = 3_000L
+        private const val MUSIC_RESYNC_DELAY_MS = 800L
+        // Generic now-playing label until we read real metadata (needs notification access).
+        private const val MUSIC_TITLE = "Android Auto"
+        private const val MUSIC_AUTHOR = "OpenCfMoto"
+        private const val PREFS_NAME = "kove_ble"
+        private val DASH_NAME_HINTS = listOf("CQKY", "KOVE", "THINKER")
+
         private val FALLBACK_SERVICE_UUIDS = listOf(
             UUID.fromString("0000e0ff-3c17-d293-8e48-14fe2e4da213"),
             UUID.fromString("0000e0ff-3e17-d293-8e48-14fe2e4da212"),
@@ -74,6 +89,27 @@ class KoveBleManager(
 
     var onMirrorRequested: (() -> Unit)? = null
 
+    @Volatile private var pairAccepted = false
+
+    /**
+     * The TFT only sometimes answers `get_pairinfo` with `send_pairresult` (observed: once per
+     * power cycle). Without Mirror ON it drops the video socket after ~1 min, so if no pair result
+     * arrives shortly after init, enable Mirror & DVR anyway.
+     */
+    private val pairFallbackTask = Runnable {
+        if (sessionReady && !pairAccepted) {
+            log("[KOVE-BLE] No send_pairresult after ${PAIR_FALLBACK_DELAY_MS}ms — enabling Mirror & DVR anyway")
+            enableMirrorAndDvr()
+            LinkStatusBus.update(LinkKind.BLE, LinkState.UP, "${targetDeviceMac.orEmpty()} mirror on (no pair result)")
+        }
+    }
+
+    private fun enableMirrorAndDvr() {
+        onMirrorRequested?.invoke()
+        enqueueJson(KovePacketBuilder.buildBleStatusMessage(MSG_TYPE_MIRROR_STATE, 1))
+        enqueueJson(KovePacketBuilder.buildBleStatusMessage(MSG_TYPE_DVR_STATE, 1))
+    }
+
     private val keepAliveTask = object : Runnable {
         override fun run() {
             if (sessionReady) {
@@ -91,14 +127,99 @@ class KoveBleManager(
         }
     }
 
+    val isSessionReady: Boolean get() = sessionReady
+
+    private var activeScanCallback: ScanCallback? = null
+    private val scanTimeoutTask = Runnable {
+        if (activeScanCallback != null) {
+            stopLeScan()
+            log("[KOVE-BLE] LE scan timed out (${SCAN_TIMEOUT_MS}ms) — no ThinkerRide unit advertising; continuing without BLE")
+            LinkStatusBus.update(LinkKind.BLE, LinkState.ERROR, "dash not found")
+        }
+    }
+
     override fun connectOrAutoSelect(preferredMac: String?, preferredName: String?) {
         val resolvedMac = selectBondedDashMac(preferredMac, preferredName)
-        if (resolvedMac == null) {
-            log("[KOVE-BLE] No bonded Kove/CQKY BLE unit found; proceeding without BLE link")
+            ?: rememberedMac(preferredName)?.also {
+                log("[KOVE-BLE] Using remembered dash BLE address $it")
+            }
+        if (resolvedMac != null) {
+            connect(resolvedMac)
             return
         }
-        connect(resolvedMac)
+        log("[KOVE-BLE] No bonded Kove/CQKY BLE unit — starting LE scan")
+        LinkStatusBus.update(LinkKind.BLE, LinkState.CONNECTING, "scanning")
+        startLeScan(preferredName)
     }
+
+    /**
+     * The ThinkerRide TFT is usually never bonded at the Android level (plain GATT, no pairing), so
+     * fall back to an LE scan. Matches the advertised service UUID, or a device name containing the
+     * QR SSID / CQKY / KOVE / THINKER. The first match is remembered per SSID for direct reconnects.
+     */
+    private fun startLeScan(preferredName: String?) {
+        val scanner = try { resolveBluetoothAdapter()?.bluetoothLeScanner } catch (_: Exception) { null }
+        if (scanner == null) {
+            log("[KOVE-BLE] LE scanner unavailable (Bluetooth off?) — continuing without BLE")
+            LinkStatusBus.update(LinkKind.BLE, LinkState.ERROR, "Bluetooth off")
+            return
+        }
+        stopLeScan()
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (activeScanCallback !== this) return
+                val device = result.device ?: return
+                val name = result.scanRecord?.deviceName ?: try { device.name } catch (_: Exception) { null }
+                val uuids = result.scanRecord?.serviceUuids.orEmpty().map { it.uuid }
+                val serviceMatch = uuids.any { it == SERVICE_UUID || it in FALLBACK_SERVICE_UUIDS }
+                if (!serviceMatch && !isDashName(name, preferredName)) return
+                log("[KOVE-BLE] LE scan found '${name ?: "?"}' ${device.address} rssi=${result.rssi} (service=$serviceMatch)")
+                stopLeScan()
+                remember(preferredName, device.address)
+                mainLooperHandler.post { connect(device.address) }
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                log("[KOVE-BLE] LE scan failed: error=$errorCode")
+                stopLeScan()
+            }
+        }
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+        try {
+            activeScanCallback = callback
+            scanner.startScan(null, settings, callback)
+            mainLooperHandler.postDelayed(scanTimeoutTask, SCAN_TIMEOUT_MS)
+        } catch (e: Exception) {
+            activeScanCallback = null
+            log("[KOVE-BLE] LE scan start failed: ${e.message}")
+        }
+    }
+
+    private fun stopLeScan() {
+        mainLooperHandler.removeCallbacks(scanTimeoutTask)
+        val cb = activeScanCallback ?: return
+        activeScanCallback = null
+        try { resolveBluetoothAdapter()?.bluetoothLeScanner?.stopScan(cb) } catch (_: Exception) {}
+    }
+
+    private fun isDashName(name: String?, preferredName: String?): Boolean {
+        if (name.isNullOrBlank()) return false
+        if (!preferredName.isNullOrBlank() && name.equals(preferredName, ignoreCase = true)) return true
+        return DASH_NAME_HINTS.any { name.contains(it, ignoreCase = true) }
+    }
+
+    private fun prefs() = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun rememberedMac(ssid: String?): String? =
+        prefs().getString(prefKey(ssid), null)?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
+
+    private fun remember(ssid: String?, mac: String) {
+        prefs().edit().putString(prefKey(ssid), mac).apply()
+    }
+
+    private fun prefKey(ssid: String?) = "mac_" + (ssid?.ifBlank { null } ?: "default")
 
     override fun connect(macAddress: String) {
         autoReconnectEnabled = true
@@ -108,6 +229,7 @@ class KoveBleManager(
     }
 
     override fun disconnect() {
+        stopLeScan()
         autoReconnectEnabled = false
         targetDeviceMac = null
         val hadSession = sessionReady
@@ -115,6 +237,7 @@ class KoveBleManager(
         if (hadSession) {
             log("[KOVE-BLE] BLE session closed")
         }
+        LinkStatusBus.update(LinkKind.BLE, LinkState.DOWN)
     }
 
     override fun sendInitPackets() {
@@ -124,6 +247,8 @@ class KoveBleManager(
                 enqueueJson(packet)
             }
             log("[KOVE-BLE] Enqueued 4-step BLE init sequence")
+            mainLooperHandler.removeCallbacks(pairFallbackTask)
+            mainLooperHandler.postDelayed(pairFallbackTask, PAIR_FALLBACK_DELAY_MS)
         } catch (e: Exception) {
             log("[KOVE-BLE] Failed to enqueue BLE init sequence: ${e.message}")
         }
@@ -238,11 +363,14 @@ class KoveBleManager(
             return
         }
         log("[KOVE-BLE] Opening LE GATT connection to $macAddress")
+        LinkStatusBus.update(LinkKind.BLE, LinkState.CONNECTING, macAddress)
         activeGatt = device.connectGatt(context, false, gattEvents, BluetoothDevice.TRANSPORT_LE)
     }
 
     private fun releaseGattResources() {
         mainLooperHandler.removeCallbacks(keepAliveTask)
+        mainLooperHandler.removeCallbacks(pairFallbackTask)
+        pairAccepted = false
         mainLooperHandler.removeCallbacks(reconnectTask)
         synchronized(txQueue) {
             txQueue.clear()
@@ -261,6 +389,7 @@ class KoveBleManager(
         val delay = nextBackoffMs
         nextBackoffMs = (nextBackoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
         log("[KOVE-BLE] Reconnect scheduled in ${delay}ms")
+        LinkStatusBus.update(LinkKind.BLE, LinkState.CONNECTING, "retry in ${delay / 1000}s")
         mainLooperHandler.postDelayed(reconnectTask, delay)
     }
 
@@ -300,6 +429,7 @@ class KoveBleManager(
         val message = String(payload, Charsets.UTF_8)
         log("[KOVE-BLE] RX: $message")
         inputDecoder.processRawMessage(message)
+        handleMusicRequest(message)
 
         try {
             val json = JSONObject(message)
@@ -308,11 +438,35 @@ class KoveBleManager(
                 json.optInt("result") == 1
             if (isPairAccepted) {
                 log("[KOVE-BLE] Pairing accepted by dash; enabling Mirror & DVR states")
-                onMirrorRequested?.invoke()
-                enqueueJson(KovePacketBuilder.buildBleStatusMessage(MSG_TYPE_MIRROR_STATE, 1))
-                enqueueJson(KovePacketBuilder.buildBleStatusMessage(MSG_TYPE_DVR_STATE, 1))
+                LinkStatusBus.update(LinkKind.BLE, LinkState.UP, "${targetDeviceMac.orEmpty()} paired")
+                pairAccepted = true
+                mainLooperHandler.removeCallbacks(pairFallbackTask)
+                enableMirrorAndDvr()
             }
         } catch (_: Exception) {}
+    }
+
+    /**
+     * The TFT asks `MUSIC/get_status` when its music screen opens, and toggles play/pause locally on
+     * ENT. Answer with the phone's real playback state (AudioManager, no permission needed) so the
+     * screen shows the right icon; re-sync shortly after each control once the player reacted.
+     */
+    private fun handleMusicRequest(message: String) {
+        val json = try { JSONObject(message) } catch (_: Exception) { return }
+        if (!json.optString("func").equals("MUSIC", ignoreCase = true)) return
+        when (json.optString("act").lowercase()) {
+            "get_status" -> sendMusicState(withInfo = true)
+            "control" -> mainLooperHandler.postDelayed({ sendMusicState(withInfo = false) }, MUSIC_RESYNC_DELAY_MS)
+        }
+    }
+
+    private fun sendMusicState(withInfo: Boolean) {
+        if (!sessionReady) return
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        val playing = audio?.isMusicActive == true
+        if (withInfo) enqueueJson(KovePacketBuilder.buildMusicInfo(MUSIC_TITLE, MUSIC_AUTHOR))
+        enqueueJson(KovePacketBuilder.buildMusicStatus(playing))
+        log("[KOVE-MUSIC] reported playing=$playing${if (withInfo) " + title" else ""}")
     }
 
     private val gattEvents = object : BluetoothGattCallback() {
@@ -377,7 +531,14 @@ class KoveBleManager(
             descriptor: BluetoothGattDescriptor,
             status: Int,
         ) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                log("[KOVE-BLE] Notification subscribe failed: status=$status")
+            }
             if (status == BluetoothGatt.GATT_SUCCESS) {
+                log("[KOVE-BLE] Session ready (notifications on 0xFFE2) — sending init sequence")
+                // The pair result can race ahead of this callback — don't overwrite "paired".
+                val phase = if (pairAccepted) "paired" else "awaiting pairing"
+                LinkStatusBus.update(LinkKind.BLE, LinkState.UP, "${targetDeviceMac.orEmpty()} $phase")
                 sessionReady = true
                 sendInitPackets()
                 mainLooperHandler.removeCallbacks(keepAliveTask)
