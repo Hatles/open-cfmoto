@@ -157,6 +157,13 @@ object KovePacketBuilder {
             .put("msg_source", 2)
             .put("status", status)
 
+    /** Same `{"msg_id":13}` as the init sequence: the dash answers with msg_id 10 items. */
+    fun buildTelemetryQuery(): JSONObject = JSONObject().put("msg_id", 13)
+
+    /** Fuel / tyre / range request (`msg_id 10, item 3` reply), as the official app sends it. */
+    fun buildCarInfoQuery(): JSONObject =
+        JSONObject().put("msg_id", 27).put("func", "CAR_INFO").put("act", "get_car_info")
+
     /** Phone → dash playback state (`status` 1 = playing, 0 = paused) for the TFT music widget. */
     fun buildMusicStatus(playing: Boolean): JSONObject =
         JSONObject()

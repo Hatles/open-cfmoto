@@ -147,6 +147,29 @@
                 android:layout_marginTop="16dp"
                 android:text="@string/main_connect" />
 
+            <!-- Compact live bike data ("My bike"), built by BikeInfoCardView; tap → BikeInfoActivity. -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/bike_info_card"
+                style="@style/Card.OpenCfMoto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone"
+                app:cardCornerRadius="18dp"
+                app:contentPaddingBottom="10dp"
+                app:contentPaddingLeft="16dp"
+                app:contentPaddingRight="16dp"
+                app:contentPaddingTop="10dp">
+
+                <LinearLayout
+                    android:id="@+id/bike_info_card_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </com.google.android.material.card.MaterialCardView>
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

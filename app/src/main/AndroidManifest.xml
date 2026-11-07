@@ -123,6 +123,9 @@
         <activity
             android:name=".AboutActivity"
             android:exported="false" />
+        <activity
+            android:name=".BikeInfoActivity"
+            android:exported="false" />
         <service
             android:name=".ProjectionService"
             android:exported="false"

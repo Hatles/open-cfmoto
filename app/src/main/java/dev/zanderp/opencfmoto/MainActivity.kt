@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusProgress: View
     private lateinit var bikeView: TextView
     private lateinit var linkView: LinkStatusView
+    private lateinit var bikeInfoCard: BikeInfoCardView
     private lateinit var connectBtn: Button
     private lateinit var toggleLogBtn: Button
     private lateinit var prober: EasyConnProber
@@ -193,6 +194,7 @@ class MainActivity : AppCompatActivity() {
             applyProfile(qr)
             val bikeName = BikeMemory.lastBikeName(this) ?: qr.ssid
             LinkStatusBus.clear()   // new session: only the links this bike's protocol uses reappear
+            BikeTelemetryBus.clear()
             ConnectionState.set(Phase.STARTING_AA, bikeName)
             log("→ starting Android Auto receiver (loopback self-mode). Ensure Android Auto is installed & set up.")
 
@@ -423,6 +425,10 @@ class MainActivity : AppCompatActivity() {
         tipsPanel = findViewById(R.id.tips_panel)
         statusView = findViewById(R.id.status_view)
         linkView = LinkStatusView(findViewById(R.id.link_status_group))
+        findViewById<View>(R.id.bike_info_card).let { card ->
+            bikeInfoCard = BikeInfoCardView(card, findViewById(R.id.bike_info_card_content))
+            card.setOnClickListener { BikeInfoActivity.start(this) }
+        }
         statusIcon = findViewById(R.id.status_icon)
         statusProgress = findViewById(R.id.status_progress)
         bikeView = findViewById(R.id.bike_view)
@@ -509,6 +515,8 @@ class MainActivity : AppCompatActivity() {
         renderStatus(ConnectionState.phase, ConnectionState.detail)
         LinkStatusBus.listener = { links -> runOnUiThread { renderLinks(links) } }
         renderLinks(LinkStatusBus.snapshot())
+        BikeTelemetryBus.listener = { t -> runOnUiThread { renderBikeInfo(t) } }
+        renderBikeInfo(BikeTelemetryBus.current)
         refreshBikeLabel()
 
         // Reuse the process-global prober if one already exists (e.g. this activity was recreated
@@ -696,6 +704,9 @@ class MainActivity : AppCompatActivity() {
         // the Connect button.
         refreshBikeLabel()
         renderStatus(ConnectionState.phase, ConnectionState.detail)
+        // BikeTelemetryBus has a single listener and BikeInfoActivity borrows it while open: re-take it.
+        BikeTelemetryBus.listener = { t -> runOnUiThread { renderBikeInfo(t) } }
+        renderBikeInfo(BikeTelemetryBus.current)
         if (WifiGate.isWifiEnabled(this)) WifiGate.cancelNotification(this)
         // Retry auto-connect on resume: after finishing first-run setup, or once the bike's Wi-Fi
         // comes into range shortly after launch. Guarded so it only ever starts one attempt.
@@ -817,6 +828,7 @@ class MainActivity : AppCompatActivity() {
         LogBus.listener = null
         ConnectionState.listener = null
         LinkStatusBus.listener = null
+        BikeTelemetryBus.listener = null
         // When the Android Auto receiver service is running, the whole AA→bike chain (receiver +
         // encoder in the FGS, plus the Wi-Fi + prober in process globals) must OUTLIVE this activity:
         // launching Google Android Auto can destroy/recreate MainActivity mid-hand-off, and tearing
@@ -869,6 +881,12 @@ class MainActivity : AppCompatActivity() {
     private fun renderLinks(links: List<LinkStatus>) {
         if (!::linkView.isInitialized) return
         linkView.render(links)
+    }
+
+    /** Compact "My bike" card (range / odometer / trip + turn signal); hidden until the dash reports something. */
+    private fun renderBikeInfo(t: BikeTelemetry) {
+        if (!::bikeInfoCard.isInitialized) return
+        bikeInfoCard.render(t)
     }
 
     private fun renderStatus(phase: Phase, detail: String) {

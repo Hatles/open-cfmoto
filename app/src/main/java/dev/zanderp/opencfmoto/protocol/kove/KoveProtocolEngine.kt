@@ -8,6 +8,7 @@ import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import dev.zanderp.opencfmoto.BikeMemory
+import dev.zanderp.opencfmoto.BikeTelemetryBus
 import dev.zanderp.opencfmoto.LinkKind
 import dev.zanderp.opencfmoto.LinkState
 import dev.zanderp.opencfmoto.LinkStatusBus
@@ -553,6 +554,8 @@ class KoveProtocolEngine(
                     controlMessagesRx.incrementAndGet()
                     log("[KOVE-RX] :$PORT_CONTROL ${event.payload.take(RX_LOG_MAX_CHARS)}")
                     inputDecoder.processRawMessage(event.payload)
+                    (KoveTelemetryParser.parse(event.payload) ?: KoveTelemetryParser.parseVersion(event.payload))
+                        ?.let(BikeTelemetryBus::update)
                     onPeerActivity()
                 }
             }

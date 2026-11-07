@@ -20,6 +20,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import dev.zanderp.opencfmoto.BikeTelemetryBus
 import dev.zanderp.opencfmoto.LinkKind
 import dev.zanderp.opencfmoto.LinkState
 import dev.zanderp.opencfmoto.LinkStatusBus
@@ -62,6 +63,8 @@ class KoveBleManager(
         private const val SCAN_TIMEOUT_MS = 20_000L
         private const val PAIR_FALLBACK_DELAY_MS = 3_000L
         private const val MUSIC_RESYNC_DELAY_MS = 800L
+        /** Keep-alive runs every 5 s → telemetry refresh every 30 s. */
+        private const val TELEMETRY_POLL_EVERY_TICKS = 6
         // Generic now-playing label until we read real metadata (needs notification access).
         private const val MUSIC_TITLE = "Android Auto"
         private const val MUSIC_AUTHOR = "OpenCfMoto"
@@ -110,10 +113,17 @@ class KoveBleManager(
         enqueueJson(KovePacketBuilder.buildBleStatusMessage(MSG_TYPE_DVR_STATE, 1))
     }
 
+    private var keepAliveTicks = 0
+
     private val keepAliveTask = object : Runnable {
         override fun run() {
             if (sessionReady) {
                 enqueueJson(KovePacketBuilder.buildBleStatusMessage(MSG_TYPE_KEEPALIVE, 1))
+                // The dash pushes telemetry only once after pairing: poll it periodically.
+                if (++keepAliveTicks % TELEMETRY_POLL_EVERY_TICKS == 0) {
+                    enqueueJson(KovePacketBuilder.buildTelemetryQuery())
+                    enqueueJson(KovePacketBuilder.buildCarInfoQuery())
+                }
                 mainLooperHandler.postDelayed(this, BLE_KEEPALIVE_INTERVAL_MS)
             }
         }
@@ -430,6 +440,7 @@ class KoveBleManager(
         log("[KOVE-BLE] RX: $message")
         inputDecoder.processRawMessage(message)
         handleMusicRequest(message)
+        KoveTelemetryParser.parse(message)?.let(BikeTelemetryBus::update)
 
         try {
             val json = JSONObject(message)

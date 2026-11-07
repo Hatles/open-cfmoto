@@ -662,4 +662,35 @@
     <string name="setup_aa_dpi_custom">Custom…</string>
     <string name="setup_aa_dpi_custom_title">Android Auto DPI</string>
     <string name="setup_aa_dpi_custom_msg">Enter a density between %1$d and %2$d. Lower = more content, smaller text. Reconnect to apply.</string>
+    <!-- Bike info (live dash telemetry) -->
+    <string name="bike_info_title">My bike</string>
+    <string name="bike_info_empty">Connect the bike to see its info</string>
+    <string name="bike_info_km">%1$d km</string>
+    <string name="bike_info_kmh">%1$d km/h</string>
+    <string name="bike_info_range">Range</string>
+    <string name="bike_info_odometer">Total</string>
+    <string name="bike_info_trip">Trip</string>
+    <string name="bike_info_fuel">Fuel</string>
+    <string name="bike_info_tire_pressure">Tire pressure</string>
+    <string name="bike_info_speed_current">Current</string>
+    <string name="bike_info_speed_max">Max</string>
+    <string name="bike_info_speed_avg">Average</string>
+    <string name="bike_info_model">Model</string>
+    <string name="bike_info_firmware">Firmware</string>
+    <string name="bike_info_serial">Serial number</string>
+    <string name="bike_info_turn_signal">Turn signal</string>
+    <string name="bike_info_turn_signal_on_cd">turn signal on</string>
+    <string name="bike_info_turn_signal_value">%1$s · code %2$d</string>
+    <string name="bike_info_on">On</string>
+    <string name="bike_info_off">Off</string>
+    <string name="bike_info_section_identity">Identity</string>
+    <string name="bike_info_section_counters">Counters</string>
+    <string name="bike_info_section_speed">Speed</string>
+    <string name="bike_info_section_state">State</string>
+    <string name="bike_info_section_links">Connections</string>
+    <string name="bike_info_updated_ago">Updated %1$d s ago</string>
+    <string name="bike_info_open_cd">double-tap to open bike details</string>
+    <string name="bike_info_signal_left">◀ Left</string>
+    <string name="bike_info_signal_right">Right ▶</string>
+    <string name="bike_info_signal_hazard">⚠ Hazard</string>
 </resources>

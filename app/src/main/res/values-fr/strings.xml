@@ -436,4 +436,35 @@
     <string name="setup_aa_dpi_custom">Autre…</string>
     <string name="setup_aa_dpi_custom_title">DPI Android Auto</string>
     <string name="setup_aa_dpi_custom_msg">Saisissez une densité entre %1$d et %2$d. Plus bas = plus de contenu, texte plus petit. Reconnectez pour appliquer.</string>
+    <!-- Infos moto (télémétrie du tableau de bord) -->
+    <string name="bike_info_title">Ma moto</string>
+    <string name="bike_info_empty">Connecte la moto pour voir ses infos</string>
+    <string name="bike_info_km">%1$d km</string>
+    <string name="bike_info_kmh">%1$d km/h</string>
+    <string name="bike_info_range">Autonomie</string>
+    <string name="bike_info_odometer">Total</string>
+    <string name="bike_info_trip">Partiel</string>
+    <string name="bike_info_fuel">Carburant</string>
+    <string name="bike_info_tire_pressure">Pression pneus</string>
+    <string name="bike_info_speed_current">Actuelle</string>
+    <string name="bike_info_speed_max">Max</string>
+    <string name="bike_info_speed_avg">Moyenne</string>
+    <string name="bike_info_model">Modèle</string>
+    <string name="bike_info_firmware">Firmware</string>
+    <string name="bike_info_serial">N° de série</string>
+    <string name="bike_info_turn_signal">Clignotant</string>
+    <string name="bike_info_turn_signal_on_cd">clignotant allumé</string>
+    <string name="bike_info_turn_signal_value">%1$s · code %2$d</string>
+    <string name="bike_info_on">Allumé</string>
+    <string name="bike_info_off">Éteint</string>
+    <string name="bike_info_section_identity">Identité</string>
+    <string name="bike_info_section_counters">Compteurs</string>
+    <string name="bike_info_section_speed">Vitesse</string>
+    <string name="bike_info_section_state">État</string>
+    <string name="bike_info_section_links">Connexions</string>
+    <string name="bike_info_updated_ago">Mis à jour il y a %1$d s</string>
+    <string name="bike_info_open_cd">toucher deux fois pour ouvrir le détail de la moto</string>
+    <string name="bike_info_signal_left">◀ Gauche</string>
+    <string name="bike_info_signal_right">Droite ▶</string>
+    <string name="bike_info_signal_hazard">⚠ Warning</string>
 </resources>
