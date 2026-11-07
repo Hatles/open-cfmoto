@@ -5,7 +5,6 @@ package dev.zanderp.opencfmoto.protocol
 
 import android.content.Context
 import android.net.Network
-import android.view.MotionEvent
 import dev.zanderp.opencfmoto.AaVideoBridge
 import dev.zanderp.opencfmoto.BikeProfile
 import dev.zanderp.opencfmoto.aa.AaInput
@@ -149,16 +148,7 @@ object AaDashInputDispatcher : DashInputListener {
     }
 
     override fun onTouch(action: Int, pointerId: Int, canvasX: Int, canvasY: Int) {
-        val motionAction = when (action) {
-            0 -> MotionEvent.ACTION_DOWN
-            1 -> MotionEvent.ACTION_UP
-            else -> MotionEvent.ACTION_MOVE
-        }
-        AaVideoBridge.touchSink?.invoke(
-            motionAction,
-            listOf(AaInput.Pointer(pointerId, canvasX, canvasY)),
-            0,
-        )
+        AaVideoBridge.touchSink?.invoke(action, pointerId, canvasX, canvasY)
     }
 }
 
