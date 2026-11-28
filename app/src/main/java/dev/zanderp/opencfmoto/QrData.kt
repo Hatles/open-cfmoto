@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets
  *
  * Kove / Thinkerride SoftAP uses positional query fields (not ssid=/pwd=):
  *
- *   http://g.thinkerride.com?CQKY_5e1c6cb10&81316044&ap=1
+ *   http://g.thinkerride.com?CQKY_1a2b3c4d5&12345678&ap=1
  *
  * `action` is a bitmask: bit0=basic AP, bit1=AP+internet, bit3=Wi-Fi P2P, bit6=BT,
  * bit7=phone-hosts-hotspot (dash is STA; no ssid/pwd in the QR — see [supportsPhoneHotspot]).

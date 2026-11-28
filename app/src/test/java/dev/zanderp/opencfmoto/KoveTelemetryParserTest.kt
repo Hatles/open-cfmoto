@@ -69,10 +69,10 @@ class KoveTelemetryParserTest {
     @Test
     fun firmwareFromBleItem6WithSerial() {
         val t = apply(
-            """{"msg_id":10,"item":6,"version":"UC=1_DA=260228_FL=01_SV=2.0.4_TUC=7000071f69c11cc9_CV=x"}""",
+            """{"msg_id":10,"item":6,"version":"UC=1_DA=260228_FL=01_SV=2.0.4_TUC=0123456789abcdef_CV=x"}""",
         )
         assertEquals("2.0.4", t.firmware)
-        assertEquals("7000071f69c11cc9", t.serial)
+        assertEquals("0123456789abcdef", t.serial)
     }
 
     @Test
