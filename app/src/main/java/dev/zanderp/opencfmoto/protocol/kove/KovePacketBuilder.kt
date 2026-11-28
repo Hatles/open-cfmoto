@@ -157,8 +157,12 @@ object KovePacketBuilder {
             .put("msg_source", 2)
             .put("status", status)
 
-    /** Same `{"msg_id":13}` as the init sequence: the dash answers with msg_id 10 items. */
-    fun buildTelemetryQuery(): JSONObject = JSONObject().put("msg_id", 13)
+    /**
+     * Telemetry poll as the official app does it (`requestSpeed` / `requestMileage`):
+     * `{"msg_id":10,"item":1}` speeds, `item 2` odometer/trip, `item 3` fuel/tyres/range.
+     * (`{"msg_id":13}` is the *version* request, not a telemetry one.)
+     */
+    fun buildTelemetryQuery(item: Int): JSONObject = JSONObject().put("msg_id", 10).put("item", item)
 
     /** Fuel / tyre / range request (`msg_id 10, item 3` reply), as the official app sends it. */
     fun buildCarInfoQuery(): JSONObject =

@@ -65,6 +65,7 @@ class KoveBleManager(
         private const val MUSIC_RESYNC_DELAY_MS = 800L
         /** Keep-alive runs every 5 s → telemetry refresh every 30 s. */
         private const val TELEMETRY_POLL_EVERY_TICKS = 6
+        private val TELEMETRY_ITEMS = intArrayOf(1, 2, 3)
         // Generic now-playing label until we read real metadata (needs notification access).
         private const val MUSIC_TITLE = "Android Auto"
         private const val MUSIC_AUTHOR = "OpenCfMoto"
@@ -121,8 +122,9 @@ class KoveBleManager(
                 enqueueJson(KovePacketBuilder.buildBleStatusMessage(MSG_TYPE_KEEPALIVE, 1))
                 // The dash pushes telemetry only once after pairing: poll it periodically.
                 if (++keepAliveTicks % TELEMETRY_POLL_EVERY_TICKS == 0) {
-                    enqueueJson(KovePacketBuilder.buildTelemetryQuery())
+                    for (item in TELEMETRY_ITEMS) enqueueJson(KovePacketBuilder.buildTelemetryQuery(item))
                     enqueueJson(KovePacketBuilder.buildCarInfoQuery())
+                    if (keepAliveTicks == TELEMETRY_POLL_EVERY_TICKS) log("[KOVE-BLE] polling telemetry (msg_id 10 items 1-3 + CAR_INFO)")
                 }
                 mainLooperHandler.postDelayed(this, BLE_KEEPALIVE_INTERVAL_MS)
             }
