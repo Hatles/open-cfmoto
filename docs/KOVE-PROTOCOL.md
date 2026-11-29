@@ -333,8 +333,8 @@ sequenceDiagram
     Phone->>TFT: [Binaire 262B] 01 12 00 00 01 00 + "yahoo@yahoo.com" (padded 256B)
     Phone->>TFT: [Binaire 6B]   01 0E 00 00 00 00 (Status Cmd 14)
     Phone->>TFT: [Binaire 6B]   01 11 00 00 00 00 (Status Cmd 17)
-    Phone->>TFT: [Framed JSON]  EE FD 00 00 00 27 {"msg_id":27,"func":"INSIDENAVI","query":2} FF
-    Phone->>TFT: [Framed JSON]  EE FD 00 00 00 27 {"msg_id":27,"func":"INSIDENAVI","query":1} FF
+    Phone->>TFT: [Framed JSON]  EE FD 00 00 00 2B {"msg_id":27,"func":"INSIDENAVI","query":2} FF
+    Phone->>TFT: [Framed JSON]  EE FD 00 00 00 2B {"msg_id":27,"func":"INSIDENAVI","query":1} FF
 
     Note over Phone,TFT: Le TFT allume l'icône Wi-Fi Mirroring et ouvre les ports 15456 et 15457
 ```
@@ -383,15 +383,15 @@ sequenceDiagram
      ```hex
      01 11 00 00 00 00
      ```
-   * **Paquet JSON Encadré 6 — Navigation Query 2 (46 octets)** :
-     * Payload JSON (39 octets = `0x27`) : `{"msg_id":27,"func":"INSIDENAVI","query":2}`
+   * **Paquet JSON Encadré 6 — Navigation Query 2 (50 octets)** :
+     * Payload JSON (43 octets = `0x2B`) : `{"msg_id":27,"func":"INSIDENAVI","query":2}`
      ```hex
-     EE FD 00 00 00 27 7B 22 6D 73 67 5F 69 64 22 3A 32 37 2C 22 66 75 6E 63 22 3A 22 49 4E 53 49 44 45 4E 41 56 49 22 2C 22 71 75 65 72 79 22 3A 32 7D FF
+     EE FD 00 00 00 2B 7B 22 6D 73 67 5F 69 64 22 3A 32 37 2C 22 66 75 6E 63 22 3A 22 49 4E 53 49 44 45 4E 41 56 49 22 2C 22 71 75 65 72 79 22 3A 32 7D FF
      ```
-   * **Paquet JSON Encadré 7 — Navigation Query 1 (46 octets)** :
-     * Payload JSON (39 octets = `0x27`) : `{"msg_id":27,"func":"INSIDENAVI","query":1}`
+   * **Paquet JSON Encadré 7 — Navigation Query 1 (50 octets)** :
+     * Payload JSON (43 octets = `0x2B`) : `{"msg_id":27,"func":"INSIDENAVI","query":1}`
      ```hex
-     EE FD 00 00 00 27 7B 22 6D 73 67 5F 69 64 22 3A 32 37 2C 22 66 75 6E 63 22 3A 22 49 4E 53 49 44 45 4E 41 56 49 22 2C 22 71 75 65 72 79 22 3A 31 7D FF
+     EE FD 00 00 00 2B 7B 22 6D 73 67 5F 69 64 22 3A 32 37 2C 22 66 75 6E 63 22 3A 22 49 4E 53 49 44 45 4E 41 56 49 22 2C 22 71 75 65 72 79 22 3A 31 7D FF
      ```
 
 ### 4.3 Heartbeat sur le Port de Contrôle (`17818`) et Décodage du Flux
